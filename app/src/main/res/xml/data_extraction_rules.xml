@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="database" path="medicare_pro_db" />
+        <exclude domain="database" path="medicare_pro_db-wal" />
+        <exclude domain="database" path="medicare_pro_db-shm" />
+        <exclude domain="database" path="medicare_pro_db-journal" />
+        <exclude domain="sharedpref" path="medicare_auth_prefs.xml" />
+        <exclude domain="sharedpref" path="medicare_user_credentials.xml" />
+        <exclude domain="sharedpref" path="medicare_unlock_guard.xml" />
+        <exclude domain="sharedpref" path="medicare_revoked_credentials.xml" />
+        <exclude domain="sharedpref" path="medicare_credentials_prefs.xml" />
+        <exclude domain="sharedpref" path="medicare_cloud_prefs.xml" />
+        <exclude domain="sharedpref" path="medicare_generated_order_tracking.xml" />
+        <exclude domain="sharedpref" path="medicare_appcheck_meta.xml" />
+        <exclude domain="sharedpref" path="medicare_perm_prompts.xml" />
+        <exclude domain="sharedpref" path="medicare_admin_order_notifs.xml" />
+        <exclude domain="sharedpref" path="medicare_buyer_order_notifs.xml" />
+        <exclude domain="sharedpref" path="medicare_device_location_cache.xml" />
+        <exclude domain="file" path="rx_attachments/" />
+        <exclude domain="file" path=".app_install_token" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="database" path="medicare_pro_db" />
+        <exclude domain="database" path="medicare_pro_db-wal" />
+        <exclude domain="database" path="medicare_pro_db-shm" />
+        <exclude domain="database" path="medicare_pro_db-journal" />
+        <exclude domain="sharedpref" path="medicare_auth_prefs.xml" />
+        <exclude domain="sharedpref" path="medicare_user_credentials.xml" />
+        <exclude domain="sharedpref" path="medicare_unlock_guard.xml" />
+        <exclude domain="sharedpref" path="medicare_revoked_credentials.xml" />
+        <exclude domain="sharedpref" path="medicare_credentials_prefs.xml" />
+        <exclude domain="sharedpref" path="medicare_cloud_prefs.xml" />
+        <exclude domain="sharedpref" path="medicare_generated_order_tracking.xml" />
+        <exclude domain="sharedpref" path="medicare_appcheck_meta.xml" />
+        <exclude domain="sharedpref" path="medicare_perm_prompts.xml" />
+        <exclude domain="sharedpref" path="medicare_admin_order_notifs.xml" />
+        <exclude domain="sharedpref" path="medicare_buyer_order_notifs.xml" />
+        <exclude domain="sharedpref" path="medicare_device_location_cache.xml" />
+        <exclude domain="file" path=".app_install_token" />
+    </device-transfer>
+</data-extraction-rules>

@@ -1,0 +1,21 @@
+<resources>
+    <string name="app_name">MediCare Pro</string>
+    <string name="app_tagline">Pharmacy Management System</string>
+    <string name="cd_app_logo">MediCare Pro logo</string>
+    <string name="cd_hero_banner">Pharmacy dashboard header background</string>
+    <string name="cd_empty_inventory">Empty medicine inventory illustration</string>
+    <string name="cd_add_medicine">Add new medicine</string>
+    <string name="cd_search">Search medicines</string>
+    <string name="cd_clear_search">Clear search</string>
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_edit">Edit</string>
+    <string name="cd_delete">Delete</string>
+    <string name="cd_adjust_stock">Adjust stock</string>
+    <string name="cd_add_batch">Add batch</string>
+    <string name="cd_filter">Filter</string>
+    <string name="cd_export_csv">Export inventory CSV</string>
+    <string name="cd_audit_history">Audit history</string>
+    <string name="cd_expiry_warning">Expiry status indicator</string>
+    <string name="cd_prescription_badge">Prescription required indicator</string>
+    <string name="cd_dispose_batch">Record disposal or return</string>
+</resources>

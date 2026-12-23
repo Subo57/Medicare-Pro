@@ -1,0 +1,342 @@
+package com.example.ui.screens
+
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.util.Log
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.credentials.ClearCredentialStateRequest
+import androidx.credentials.CredentialManager
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import com.example.R
+import com.example.data.local.BillingAuthManager
+import com.example.data.repository.SubscriptionRepository
+import com.example.domain.SubscriptionEngine
+import com.example.ui.theme.LocalSemanticColors
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** Safely unwraps an Activity from a Compose LocalContext. */
+internal fun Context?.findActivity(): Activity? {
+    var ctx = this
+    while (ctx is ContextWrapper) {
+        if (ctx is Activity) return ctx
+        ctx = ctx.baseContext
+    }
+    return null
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun Stage7CloudAuthScreen(
+    onBack: () -> Unit,
+    onAuthChanged: () -> Unit,
+    onBeforeSignOut: (suspend () -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val activity = context.findActivity()
+    val scope = rememberCoroutineScope()
+    val sem = LocalSemanticColors.current
+
+    val authPrefs = remember { context.getSharedPreferences("medicare_cloud_auth_prefs", Context.MODE_PRIVATE) }
+    var resolvedEmail by remember {
+        mutableStateOf(authPrefs.getString("verified_email", "").orEmpty().trim())
+    }
+    var isSignedIn by remember { mutableStateOf(resolvedEmail.isNotBlank()) }
+    var isLoading by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var statusMessage by remember { mutableStateOf<String?>(null) }
+
+    val webClientId = remember {
+        val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
+        if (resId != 0) runCatching { context.getString(resId) }.getOrDefault("") else ""
+    }
+
+    fun persistLocalVerifiedGoogleAccount(tokenCred: GoogleIdTokenCredential): String {
+        val jwtPair = BillingAuthManager.extractVerifiedEmailFromGoogleIdToken(
+            idToken = tokenCred.idToken,
+            expectedAudience = webClientId
+        )
+        val jwtEmail = jwtPair?.first?.trim().orEmpty()
+        val jwtVerified = jwtPair?.second ?: false
+        val credIdEmail = tokenCred.id.trim().takeIf { SubscriptionEngine.isValidEmail(it) }.orEmpty()
+        val bestEmail = jwtEmail.ifBlank { credIdEmail }
+        val localUid = "google_" + bestEmail.lowercase().hashCode().toUInt().toString(16)
+        if (bestEmail.isNotBlank()) {
+            authPrefs.edit()
+                .putString("verified_email", bestEmail)
+                .putString("local_uid", localUid)
+                .putBoolean("email_verified", jwtVerified || jwtEmail.isNotBlank())
+                .putLong("signed_in_at_millis", System.currentTimeMillis())
+                .apply()
+            SubscriptionRepository.cacheCloudUserEmail(context, localUid, bestEmail)
+        }
+        return bestEmail
+    }
+
+    fun launchInteractiveGoogleSignIn() {
+        if (activity == null) {
+            errorMessage = "Unable to launch Google Sign-In from this context."
+            return
+        }
+        if (webClientId.isBlank()) {
+            errorMessage = "Google OAuth Web Client ID is not configured for this build."
+            return
+        }
+        scope.launch {
+            isLoading = true
+            errorMessage = null
+            statusMessage = null
+            try {
+                val cm = CredentialManager.create(context)
+                val res = try {
+                    val option = GetSignInWithGoogleOption.Builder(webClientId).build()
+                    val req = GetCredentialRequest.Builder().addCredentialOption(option).build()
+                    withTimeout(25_000L) {
+                        cm.getCredential(activity, req)
+                    }
+                } catch (c: GetCredentialCancellationException) {
+                    throw c
+                } catch (t: TimeoutCancellationException) {
+                    throw t
+                } catch (primaryErr: GetCredentialException) {
+                    Log.w("Stage7CloudAuthScreen", "Primary Sign-In option failed (${primaryErr.javaClass.simpleName}): ${primaryErr.message}; trying GetGoogleIdOption fallback")
+                    val fallbackOpt = GetGoogleIdOption.Builder()
+                        .setFilterByAuthorizedAccounts(false)
+                        .setServerClientId(webClientId)
+                        .setAutoSelectEnabled(false)
+                        .build()
+                    val fallbackReq = GetCredentialRequest.Builder().addCredentialOption(fallbackOpt).build()
+                    withTimeout(25_000L) {
+                        cm.getCredential(activity, fallbackReq)
+                    }
+                }
+                val cred = res.credential
+                if (cred is CustomCredential && cred.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                    val tokenCred = GoogleIdTokenCredential.createFrom(cred.data)
+                    val bestEmail = persistLocalVerifiedGoogleAccount(tokenCred)
+                    if (bestEmail.isNotBlank()) {
+                        resolvedEmail = bestEmail
+                        isSignedIn = true
+                        statusMessage = "Signed in as $bestEmail"
+                        onAuthChanged()
+                    } else {
+                        errorMessage = "Unable to verify email from Google account."
+                    }
+                } else {
+                    errorMessage = "Unexpected credential type returned by Google."
+                }
+            } catch (_: TimeoutCancellationException) {
+                errorMessage = "Google Sign-In timed out. Please tap Continue with Google to try again."
+            } catch (_: GetCredentialCancellationException) {
+                statusMessage = null
+                errorMessage = null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                val rawMsg = e.message.orEmpty()
+                if (rawMsg.contains("cancel", ignoreCase = true)) {
+                    statusMessage = null
+                    errorMessage = null
+                } else {
+                    errorMessage = rawMsg.ifBlank {
+                        "Google Sign-In is unavailable on this device. Offline billing continues normally."
+                    }
+                }
+            } finally {
+                isLoading = false
+            }
+        }
+    }
+
+    fun signOut() {
+        scope.launch {
+            isLoading = true
+            errorMessage = null
+            try {
+                withContext(NonCancellable) {
+                    runCatching {
+                        withTimeoutOrNull(SubscriptionRepository.SIGN_OUT_CLOUD_TIMEOUT_MS) {
+                            onBeforeSignOut?.invoke()
+                        }
+                    }
+                    runCatching { SubscriptionRepository.clearCachedCloudUserEmails(context) }
+                    runCatching { authPrefs.edit().clear().apply() }
+                    runCatching {
+                        withTimeoutOrNull(SubscriptionRepository.SIGN_OUT_CLOUD_TIMEOUT_MS) {
+                            CredentialManager.create(context).clearCredentialState(ClearCredentialStateRequest())
+                        }
+                    }
+                }
+                isSignedIn = false
+                resolvedEmail = ""
+                statusMessage = "Signed out of Google account. Local offline data is preserved."
+                onAuthChanged()
+            } finally {
+                isLoading = false
+            }
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Google Account") },
+                navigationIcon = {
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("cloud_auth_back_btn")) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                    }
+                }
+            )
+        },
+        modifier = modifier
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth().widthIn(max = 460.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isSignedIn) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
+                        contentDescription = null,
+                        tint = if (isSignedIn) sem.success else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(48.dp)
+                    )
+                    Text(
+                        text = if (isSignedIn) "Account Connected" else "Optional Google Sign-In",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = if (isSignedIn) {
+                            "Signed in as ${resolvedEmail.ifBlank { "Verified Account" }}. License gating runs on your self-hosted verification server and Google Drive backup remains available."
+                        } else {
+                            "Sign in with Google for owner admin access or Google Drive backup. All license checks run directly against your self-hosted server."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+
+                    if (errorMessage != null) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = errorMessage!!,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
+
+                    if (statusMessage != null) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = statusMessage!!,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
+
+                    if (!isSignedIn) {
+                        Button(
+                            onClick = ::launchInteractiveGoogleSignIn,
+                            enabled = !isLoading,
+                            modifier = Modifier.fillMaxWidth().height(50.dp).testTag("google_sign_in_button")
+                        ) {
+                            if (isLoading) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Rounded.VerifiedUser, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Continue with Google")
+                            }
+                        }
+                    } else {
+                        Button(
+                            onClick = onBack,
+                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("cloud_auth_done_btn")
+                        ) {
+                            Text("Continue")
+                        }
+                        OutlinedButton(
+                            onClick = ::signOut,
+                            enabled = !isLoading,
+                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("google_sign_out_button")
+                        ) {
+                            if (isLoading) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Signing Out...")
+                            } else {
+                                Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Sign Out")
+                            }
+                        }
+                    }
+
+                    TextButton(
+                        onClick = onBack,
+                        modifier = Modifier.height(48.dp).testTag("continue_offline_btn")
+                    ) {
+                        Text("Continue Offline")
+                    }
+                }
+            }
+        }
+    }
+}

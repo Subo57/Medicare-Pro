@@ -1,0 +1,19 @@
+{
+  "name": "medicare-pro-stage7-backend",
+  "version": "1.0.0",
+  "description": "Standalone multi-branch pharmacy cloud backend & synchronization API for MediCare Pro Stage 7 (no payment-gateway or ad code).",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2",
+    "firebase-admin": "^12.4.0",
+    "helmet": "^7.1.0",
+    "pg": "^8.12.0",
+    "zod": "^3.23.8"
+  }
+}

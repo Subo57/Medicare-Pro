@@ -1,0 +1,6 @@
+{
+  "name": "MediCare Pro",
+  "description": "Offline-first Indian pharmacy inventory, batch tracking, expiry monitor, and GST management system.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

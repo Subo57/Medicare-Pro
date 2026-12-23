@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <cache-path name="invoices" path="invoices/" />
+    <cache-path name="reports" path="reports/" />
+    <cache-path name="rx_share" path="rx_share/" />
+    <cache-path name="upi_qr" path="upi_qr/" />
+    <cache-path name="backups" path="backups/" />
+    <cache-path name="cache_exports" path="exports/" />
+    <files-path name="exports" path="exports/" />
+    <files-path name="backups_files" path="device_backups/" />
+    <files-path name="app_updates" path="app_updates/" />
+</paths>

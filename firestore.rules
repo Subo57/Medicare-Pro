@@ -1,0 +1,861 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Deny all access by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Core Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isStr(v, minLen, maxLen) {
+      return v is string && v.size() >= minLen && v.size() <= maxLen;
+    }
+
+    function isOptStr(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptInt(data, key, minVal, maxVal) {
+      return !(key in data) || (data[key] is int && data[key] >= minVal && data[key] <= maxVal);
+    }
+
+    function isValidBoundedStringList(lst, maxLen) {
+      return lst is list && lst.size() <= maxLen && (lst.size() == 0 || lst[0] is string);
+    }
+
+    function isPastOrNowTs(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isRoleValid(role) {
+      return role in ['OWNER', 'INVENTORY_MANAGER', 'PHARMACIST', 'CASHIER', 'ACCOUNTANT'];
+    }
+
+    function isTransferStatusValid(status) {
+      return status in ['DRAFT', 'REQUESTED', 'APPROVED', 'REJECTED', 'DISPATCHED', 'PARTIALLY_RECEIVED', 'RECEIVED', 'CANCELLED'];
+    }
+
+    function isOrgOwner(orgId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/organizations/$(orgId)) &&
+        get(/databases/$(database)/documents/organizations/$(orgId)).data.ownerUid == request.auth.uid;
+    }
+
+    function isOrgMember(orgId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/organizations/$(orgId)) &&
+        (
+          get(/databases/$(database)/documents/organizations/$(orgId)).data.ownerUid == request.auth.uid ||
+          request.auth.uid in get(/databases/$(database)/documents/organizations/$(orgId)).data.memberUids
+        );
+    }
+
+    // Admin check: strictly restricted to the verified owner Google account (Subhashalase7@gmail.com)
+    function isAdmin() {
+      return isSignedIn() &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() == 'subhashalase7@gmail.com' &&
+        request.auth.token.email_verified == true;
+    }
+
+    function isValidOrgMembershipWrite(data, orgId) {
+      return data.orgId == orgId &&
+        isValidId(data.ownerUid) &&
+        isValidBoundedStringList(data.memberUids, 50) &&
+        data.memberUids.size() >= 1 &&
+        request.auth.uid in data.memberUids;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data, userId) {
+      return data.userId == userId &&
+        isStr(data.displayName, 1, 120) &&
+        isOptStr(data, 'email', 200) &&
+        isOptStr(data, 'activeOrgId', 128) &&
+        (!('defaultRole' in data) || isRoleValid(data.defaultRole)) &&
+        isPastOrNowTs(data.createdAt) &&
+        isPastOrNowTs(data.updatedAt);
+    }
+
+    function isValidOrganization(data) {
+      return isStr(data.orgCode, 2, 48) &&
+        isStr(data.name, 2, 120) &&
+        isValidId(data.ownerUid) &&
+        isValidBoundedStringList(data.memberUids, 50) &&
+        data.ownerUid in data.memberUids &&
+        data.status in ['ACTIVE', 'SUSPENDED'] &&
+        isOptStr(data, 'contactEmail', 200) &&
+        isOptStr(data, 'contactPhone', 40) &&
+        isOptStr(data, 'gstin', 32) &&
+        isOptStr(data, 'headOfficeAddress', 400) &&
+        isOptStr(data, 'stateName', 80) &&
+        isOptStr(data, 'defaultCurrency', 12) &&
+        isPastOrNowTs(data.createdAt) &&
+        isPastOrNowTs(data.updatedAt);
+    }
+
+    function isValidOrgMember(data, orgId) {
+      return isValidOrgMembershipWrite(data, orgId) &&
+        isValidId(data.memberUid) &&
+        isStr(data.displayName, 1, 120) &&
+        isOptStr(data, 'email', 200) &&
+        isRoleValid(data.role) &&
+        isValidBoundedStringList(data.assignedBranchCodes, 50) &&
+        data.allBranches is bool &&
+        data.active is bool &&
+        isPastOrNowTs(data.createdAt) &&
+        isPastOrNowTs(data.updatedAt);
+    }
+
+    function isValidBranch(data, orgId) {
+      return isValidOrgMembershipWrite(data, orgId) &&
+        isStr(data.branchCode, 2, 32) &&
+        isStr(data.branchName, 2, 120) &&
+        data.status in ['ACTIVE', 'INACTIVE'] &&
+        (!('primary' in data) || data.primary is bool) &&
+        isOptStr(data, 'address', 400) &&
+        isOptStr(data, 'city', 80) &&
+        isOptStr(data, 'stateName', 80) &&
+        isOptStr(data, 'pincode', 16) &&
+        isOptStr(data, 'contactNumber', 40) &&
+        isOptStr(data, 'email', 200) &&
+        isOptStr(data, 'gstin', 32) &&
+        isOptStr(data, 'managerName', 120) &&
+        isOptStr(data, 'operatingHours', 120) &&
+        isOptStr(data, 'invoicePrefix', 32) &&
+        isPastOrNowTs(data.createdAt) &&
+        isPastOrNowTs(data.updatedAt);
+    }
+
+    function isValidCatalogMedicine(data, orgId) {
+      return isValidOrgMembershipWrite(data, orgId) &&
+        isStr(data.name, 1, 160) &&
+        isStr(data.genericName, 0, 160) &&
+        isStr(data.hsnCode, 0, 24) &&
+        (data.gstPercent is number && data.gstPercent >= 0 && data.gstPercent <= 40) &&
+        (data.catalogVersion is int && data.catalogVersion >= 1 && data.catalogVersion <= 1000000) &&
+        isOptStr(data, 'brandName', 120) &&
+        isOptStr(data, 'composition', 300) &&
+        isOptStr(data, 'strength', 80) &&
+        isOptStr(data, 'dosageForm', 80) &&
+        isOptStr(data, 'manufacturer', 120) &&
+        isOptStr(data, 'category', 80) &&
+        isOptStr(data, 'barcode', 64) &&
+        isOptStr(data, 'packSize', 64) &&
+        isOptStr(data, 'updatedBy', 120) &&
+        isPastOrNowTs(data.createdAt) &&
+        isPastOrNowTs(data.updatedAt);
+    }
+
+    function isValidBranchInventory(data, orgId) {
+      return isValidOrgMembershipWrite(data, orgId) &&
+        isStr(data.branchCode, 2, 32) &&
+        isStr(data.medicineName, 1, 160) &&
+        isStr(data.batchNumber, 1, 64) &&
+        data.availableStock is int && data.availableStock >= 0 && data.availableStock <= 10000000 &&
+        isStr(data.batchStatus, 1, 32) &&
+        data.version is int && data.version >= 1 &&
+        isOptInt(data, 'expiryDateMillis', 0, 9999999999999) &&
+        isOptInt(data, 'purchasePricePaise', 0, 100000000000) &&
+        isOptInt(data, 'sellingPricePaise', 0, 100000000000) &&
+        isOptInt(data, 'mrpPaise', 0, 100000000000) &&
+        isOptStr(data, 'rackLocation', 48) &&
+        isPastOrNowTs(data.createdAt) &&
+        isPastOrNowTs(data.updatedAt);
+    }
+
+    function isValidStockTransfer(data, orgId) {
+      return isValidOrgMembershipWrite(data, orgId) &&
+        isStr(data.transferNumber, 3, 64) &&
+        isStr(data.idempotencyKey, 6, 128) &&
+        isStr(data.sourceBranchCode, 2, 32) &&
+        isStr(data.destinationBranchCode, 2, 32) &&
+        data.sourceBranchCode != data.destinationBranchCode &&
+        isTransferStatusValid(data.status) &&
+        data.totalItems is int && data.totalItems >= 1 && data.totalItems <= 500 &&
+        data.totalRequestedQty is int && data.totalRequestedQty >= 1 && data.totalRequestedQty <= 1000000 &&
+        isOptInt(data, 'totalReceivedQty', 0, 1000000) &&
+        data.version is int && data.version >= 1 &&
+        isOptStr(data, 'notes', 500) &&
+        isOptStr(data, 'requestedBy', 120) &&
+        isOptStr(data, 'approvedBy', 120) &&
+        isOptStr(data, 'dispatchedBy', 120) &&
+        isOptStr(data, 'receivedBy', 120) &&
+        isPastOrNowTs(data.createdAt) &&
+        isPastOrNowTs(data.updatedAt);
+    }
+
+    function isValidSyncRecord(data, orgId) {
+      return isValidOrgMembershipWrite(data, orgId) &&
+        isStr(data.branchCode, 2, 32) &&
+        isStr(data.entityType, 2, 64) &&
+        isStr(data.entityKey, 1, 128) &&
+        isStr(data.idempotencyKey, 6, 160) &&
+        isStr(data.deviceId, 2, 128) &&
+        data.operation in ['CREATE', 'UPDATE', 'DELETE'] &&
+        isStr(data.payloadJson, 2, 65000) &&
+        data.clientVersion is int && data.clientVersion >= 1 && data.clientVersion <= 1000000 &&
+        isStr(data.payloadHash, 8, 128) &&
+        data.updatedByUid == request.auth.uid &&
+        isPastOrNowTs(data.createdAt) &&
+        isPastOrNowTs(data.updatedAt);
+    }
+
+    function isValidSyncConflict(data, orgId) {
+      return isValidOrgMembershipWrite(data, orgId) &&
+        isStr(data.entityType, 2, 64) &&
+        isStr(data.entityKey, 1, 128) &&
+        data.status in ['OPEN', 'RESOLVED_LOCAL', 'RESOLVED_CLOUD', 'MERGED'] &&
+        isOptStr(data, 'branchCode', 32) &&
+        isOptStr(data, 'localSummary', 500) &&
+        isOptStr(data, 'cloudSummary', 500) &&
+        isOptStr(data, 'resolvedBy', 120) &&
+        isPastOrNowTs(data.createdAt) &&
+        isPastOrNowTs(data.updatedAt);
+    }
+
+    function isValidDevice(data, orgId) {
+      return isValidOrgMembershipWrite(data, orgId) &&
+        isStr(data.deviceId, 2, 128) &&
+        isStr(data.deviceName, 1, 120) &&
+        data.userUid == request.auth.uid &&
+        data.active is bool &&
+        isOptStr(data, 'userEmail', 200) &&
+        isOptStr(data, 'branchCode', 32) &&
+        isOptStr(data, 'appVersion', 40) &&
+        isPastOrNowTs(data.createdAt) &&
+        isPastOrNowTs(data.updatedAt);
+    }
+
+    function isValidAuditLog(data, orgId) {
+      return isValidOrgMembershipWrite(data, orgId) &&
+        isOptStr(data, 'branchCode', 32) &&
+        data.actorUid == request.auth.uid &&
+        isStr(data.actorName, 1, 120) &&
+        isRoleValid(data.actorRole) &&
+        isStr(data.module, 1, 64) &&
+        isStr(data.action, 1, 64) &&
+        isStr(data.summary, 1, 500) &&
+        isPastOrNowTs(data.createdAt);
+    }
+
+    // --- 1. Private User Profile ---
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if isSignedIn() && request.auth.uid == userId;
+
+      allow create: if isSignedIn() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        incoming().keys().hasAll(['userId', 'displayName', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'email', 'displayName', 'activeOrgId', 'defaultRole', 'createdAt', 'updatedAt']) &&
+        isValidUserProfile(incoming(), userId);
+
+      // Users cannot escalate defaultRole after creation
+      allow update: if isSignedIn() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        (!('defaultRole' in existing()) || incoming().defaultRole == existing().defaultRole) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'activeOrgId', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+
+      // --- 1a. Personal Cloud Backup (strictly private to owner email / UID; admin delete for device-reset lock doc) ---
+      match /backups/{backupId} {
+        allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+        allow list: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+        allow create, update: if isSignedIn() &&
+          isValidId(userId) &&
+          isValidId(backupId) &&
+          request.auth.uid == userId &&
+          incoming().userId == userId &&
+          incoming().snapshotJson is string &&
+          incoming().snapshotJson.size() >= 2 &&
+          incoming().snapshotJson.size() <= 900000 &&
+          isPastOrNowTs(incoming().updatedAt);
+        allow delete: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      }
+
+      // --- 1b. Free Trial Claim Record (one-time per Google account, resettable by admin on device removal) ---
+      match /trial_claims/{claimId} {
+        allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+        allow list: if isSignedIn() && request.auth.uid == userId;
+        allow create: if isSignedIn() &&
+          isValidId(userId) &&
+          claimId == 'free_trial' &&
+          request.auth.uid == userId &&
+          incoming().userId == userId &&
+          isStr(incoming().deviceId, 2, 128) &&
+          incoming().trialDays is int &&
+          incoming().trialDays >= 1 &&
+          incoming().trialDays <= 90 &&
+          isPastOrNowTs(incoming().claimedAt);
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      }
+    }
+
+    // --- 2. Multi-Tenant Organizations ---
+    match /organizations/{orgId} {
+      // Filtered query alignment: client MUST use .whereArrayContains("memberUids", uid)
+      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+      allow get: if isSignedIn() && isValidId(orgId) && (
+        request.auth.uid in existing().memberUids ||
+        existing().ownerUid == request.auth.uid ||
+        isAdmin()
+      );
+
+      allow create: if isSignedIn() &&
+        isValidId(orgId) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().keys().hasAll(['orgCode', 'name', 'ownerUid', 'memberUids', 'status', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['orgCode', 'name', 'ownerUid', 'memberUids', 'contactEmail', 'contactPhone', 'gstin', 'headOfficeAddress', 'stateName', 'defaultCurrency', 'status', 'createdAt', 'updatedAt']) &&
+        isValidOrganization(incoming());
+
+      allow update: if isSignedIn() &&
+        isValidId(orgId) &&
+        isValidOrganization(incoming()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().orgCode == existing().orgCode &&
+        incoming().createdAt == existing().createdAt &&
+        (existing().ownerUid == request.auth.uid || isAdmin()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'memberUids', 'contactEmail', 'contactPhone', 'gstin', 'headOfficeAddress', 'stateName', 'defaultCurrency', 'status', 'updatedAt']);
+
+      allow delete: if false;
+
+      // --- 2a. Organization Members (RBAC & Branch Assignments) ---
+      match /members/{memberUid} {
+        allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+        allow get: if isSignedIn() && isValidId(memberUid) && (
+          request.auth.uid == memberUid ||
+          request.auth.uid in existing().memberUids ||
+          isOrgOwner(orgId)
+        );
+
+        allow create: if isSignedIn() &&
+          isValidId(orgId) &&
+          isValidId(memberUid) &&
+          incoming().memberUid == memberUid &&
+          incoming().keys().hasAll(['orgId', 'ownerUid', 'memberUid', 'memberUids', 'displayName', 'role', 'assignedBranchCodes', 'allBranches', 'active', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['orgId', 'ownerUid', 'memberUid', 'memberUids', 'email', 'displayName', 'role', 'assignedBranchCodes', 'allBranches', 'active', 'createdAt', 'updatedAt']) &&
+          isValidOrgMember(incoming(), orgId) &&
+          isOrgOwner(orgId);
+
+        allow update: if isSignedIn() &&
+          isValidId(orgId) &&
+          isValidId(memberUid) &&
+          isValidOrgMember(incoming(), orgId) &&
+          incoming().orgId == existing().orgId &&
+          incoming().memberUid == existing().memberUid &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          isOrgOwner(orgId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'email', 'displayName', 'role', 'assignedBranchCodes', 'allBranches', 'active', 'updatedAt']);
+
+        allow delete: if false;
+      }
+
+      // --- 2b. Branches ---
+      match /branches/{branchId} {
+        allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+        allow get: if isSignedIn() && isValidId(branchId) && request.auth.uid in existing().memberUids;
+
+        allow create: if isSignedIn() &&
+          isValidId(orgId) &&
+          isValidId(branchId) &&
+          incoming().keys().hasAll(['orgId', 'ownerUid', 'memberUids', 'branchCode', 'branchName', 'status', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['orgId', 'ownerUid', 'memberUids', 'branchCode', 'branchName', 'address', 'city', 'stateName', 'pincode', 'contactNumber', 'email', 'gstin', 'managerName', 'operatingHours', 'invoicePrefix', 'status', 'primary', 'createdAt', 'updatedAt']) &&
+          isValidBranch(incoming(), orgId) &&
+          isOrgOwner(orgId);
+
+        allow update: if isSignedIn() &&
+          isValidId(orgId) &&
+          isValidId(branchId) &&
+          isValidBranch(incoming(), orgId) &&
+          incoming().orgId == existing().orgId &&
+          incoming().branchCode == existing().branchCode &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          isOrgOwner(orgId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'branchName', 'address', 'city', 'stateName', 'pincode', 'contactNumber', 'email', 'gstin', 'managerName', 'operatingHours', 'invoicePrefix', 'status', 'primary', 'updatedAt']);
+
+        allow delete: if false;
+      }
+
+      // --- 2c. Centralized Medicine Catalog ---
+      match /medicines/{medicineId} {
+        allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+        allow get: if isSignedIn() && isValidId(medicineId) && request.auth.uid in existing().memberUids;
+
+        allow create: if isSignedIn() &&
+          isValidId(orgId) &&
+          isValidId(medicineId) &&
+          incoming().keys().hasAll(['orgId', 'ownerUid', 'memberUids', 'name', 'genericName', 'hsnCode', 'gstPercent', 'catalogVersion', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['orgId', 'ownerUid', 'memberUids', 'name', 'genericName', 'brandName', 'composition', 'strength', 'dosageForm', 'manufacturer', 'category', 'hsnCode', 'gstPercent', 'barcode', 'packSize', 'catalogVersion', 'updatedBy', 'createdAt', 'updatedAt']) &&
+          isValidCatalogMedicine(incoming(), orgId) &&
+          isOrgMember(orgId);
+
+        allow update: if isSignedIn() &&
+          isValidId(orgId) &&
+          isValidId(medicineId) &&
+          isValidCatalogMedicine(incoming(), orgId) &&
+          incoming().orgId == existing().orgId &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          isOrgMember(orgId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'name', 'genericName', 'brandName', 'composition', 'strength', 'dosageForm', 'manufacturer', 'category', 'hsnCode', 'gstPercent', 'barcode', 'packSize', 'catalogVersion', 'updatedBy', 'updatedAt']);
+
+        allow delete: if false;
+      }
+
+      // --- 2d. Branch Inventory Snapshots ---
+      match /branch_inventory/{recordId} {
+        allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+        allow get: if isSignedIn() && isValidId(recordId) && request.auth.uid in existing().memberUids;
+
+        allow create: if isSignedIn() &&
+          isValidId(orgId) &&
+          isValidId(recordId) &&
+          incoming().keys().hasAll(['orgId', 'ownerUid', 'memberUids', 'branchCode', 'medicineName', 'batchNumber', 'availableStock', 'batchStatus', 'version', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['orgId', 'ownerUid', 'memberUids', 'branchCode', 'medicineName', 'batchNumber', 'expiryDateMillis', 'availableStock', 'purchasePricePaise', 'sellingPricePaise', 'mrpPaise', 'rackLocation', 'batchStatus', 'version', 'createdAt', 'updatedAt']) &&
+          isValidBranchInventory(incoming(), orgId) &&
+          isOrgMember(orgId);
+
+        allow update: if isSignedIn() &&
+          isValidId(orgId) &&
+          isValidId(recordId) &&
+          isValidBranchInventory(incoming(), orgId) &&
+          incoming().orgId == existing().orgId &&
+          incoming().branchCode == existing().branchCode &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          isOrgMember(orgId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'medicineName', 'batchNumber', 'expiryDateMillis', 'availableStock', 'purchasePricePaise', 'sellingPricePaise', 'mrpPaise', 'rackLocation', 'batchStatus', 'version', 'updatedAt']);
+
+        allow delete: if false;
+      }
+
+      // --- 2e. Inter-Branch Stock Transfers (with terminal state lock) ---
+      match /stock_transfers/{transferId} {
+        allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+        allow get: if isSignedIn() && isValidId(transferId) && request.auth.uid in existing().memberUids;
+
+        allow create: if isSignedIn() &&
+          isValidId(orgId) &&
+          isValidId(transferId) &&
+          incoming().keys().hasAll(['orgId', 'ownerUid', 'memberUids', 'transferNumber', 'idempotencyKey', 'sourceBranchCode', 'destinationBranchCode', 'status', 'totalItems', 'totalRequestedQty', 'version', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['orgId', 'ownerUid', 'memberUids', 'transferNumber', 'idempotencyKey', 'sourceBranchCode', 'destinationBranchCode', 'status', 'totalItems', 'totalRequestedQty', 'totalReceivedQty', 'notes', 'requestedBy', 'approvedBy', 'dispatchedBy', 'receivedBy', 'version', 'createdAt', 'updatedAt']) &&
+          isValidStockTransfer(incoming(), orgId) &&
+          isOrgMember(orgId);
+
+        allow update: if isSignedIn() &&
+          isValidId(orgId) &&
+          isValidId(transferId) &&
+          isValidStockTransfer(incoming(), orgId) &&
+          incoming().orgId == existing().orgId &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().transferNumber == existing().transferNumber &&
+          incoming().idempotencyKey == existing().idempotencyKey &&
+          incoming().sourceBranchCode == existing().sourceBranchCode &&
+          incoming().destinationBranchCode == existing().destinationBranchCode &&
+          incoming().createdAt == existing().createdAt &&
+          (existing().status in ['DRAFT', 'REQUESTED', 'APPROVED', 'DISPATCHED', 'PARTIALLY_RECEIVED'] || isOrgOwner(orgId)) &&
+          isOrgMember(orgId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'status', 'totalReceivedQty', 'notes', 'approvedBy', 'dispatchedBy', 'receivedBy', 'version', 'updatedAt']);
+
+        allow delete: if false;
+      }
+
+      // --- 2f. Idempotent Cloud Sync Records ---
+      match /sync_records/{recordId} {
+        allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+        allow get: if isSignedIn() && isValidId(recordId) && request.auth.uid in existing().memberUids;
+
+        allow create: if isSignedIn() &&
+          isValidId(orgId) &&
+          isValidId(recordId) &&
+          incoming().keys().hasAll(['orgId', 'ownerUid', 'memberUids', 'branchCode', 'entityType', 'entityKey', 'idempotencyKey', 'deviceId', 'operation', 'payloadJson', 'clientVersion', 'payloadHash', 'updatedByUid', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['orgId', 'ownerUid', 'memberUids', 'branchCode', 'entityType', 'entityKey', 'idempotencyKey', 'deviceId', 'operation', 'payloadJson', 'clientVersion', 'payloadHash', 'updatedByUid', 'createdAt', 'updatedAt']) &&
+          isValidSyncRecord(incoming(), orgId) &&
+          isOrgMember(orgId);
+
+        allow update: if isSignedIn() &&
+          isValidId(orgId) &&
+          isValidId(recordId) &&
+          isValidSyncRecord(incoming(), orgId) &&
+          incoming().orgId == existing().orgId &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().idempotencyKey == existing().idempotencyKey &&
+          incoming().entityType == existing().entityType &&
+          incoming().entityKey == existing().entityKey &&
+          incoming().createdAt == existing().createdAt &&
+          isOrgMember(orgId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'branchCode', 'deviceId', 'operation', 'payloadJson', 'clientVersion', 'payloadHash', 'updatedByUid', 'updatedAt']);
+
+        allow delete: if false;
+      }
+
+      // --- 2g. Sync Conflicts ---
+      match /sync_conflicts/{conflictId} {
+        allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+        allow get: if isSignedIn() && isValidId(conflictId) && request.auth.uid in existing().memberUids;
+
+        allow create: if isSignedIn() &&
+          isValidId(orgId) &&
+          isValidId(conflictId) &&
+          incoming().keys().hasAll(['orgId', 'ownerUid', 'memberUids', 'entityType', 'entityKey', 'status', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['orgId', 'ownerUid', 'memberUids', 'branchCode', 'entityType', 'entityKey', 'localSummary', 'cloudSummary', 'status', 'resolvedBy', 'createdAt', 'updatedAt']) &&
+          isValidSyncConflict(incoming(), orgId) &&
+          isOrgMember(orgId);
+
+        allow update: if isSignedIn() &&
+          isValidId(orgId) &&
+          isValidId(conflictId) &&
+          isValidSyncConflict(incoming(), orgId) &&
+          incoming().orgId == existing().orgId &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().entityType == existing().entityType &&
+          incoming().entityKey == existing().entityKey &&
+          incoming().createdAt == existing().createdAt &&
+          isOrgMember(orgId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'status', 'resolvedBy', 'localSummary', 'cloudSummary', 'updatedAt']);
+
+        allow delete: if false;
+      }
+
+      // --- 2h. Device Registrations ---
+      match /devices/{deviceId} {
+        allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+        allow get: if isSignedIn() && isValidId(deviceId) && request.auth.uid in existing().memberUids;
+
+        allow create: if isSignedIn() &&
+          isValidId(orgId) &&
+          isValidId(deviceId) &&
+          incoming().keys().hasAll(['orgId', 'ownerUid', 'memberUids', 'deviceId', 'deviceName', 'userUid', 'active', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['orgId', 'ownerUid', 'memberUids', 'deviceId', 'deviceName', 'userUid', 'userEmail', 'branchCode', 'appVersion', 'active', 'createdAt', 'updatedAt']) &&
+          isValidDevice(incoming(), orgId) &&
+          isOrgMember(orgId);
+
+        allow update: if isSignedIn() &&
+          isValidId(orgId) &&
+          isValidId(deviceId) &&
+          isValidDevice(incoming(), orgId) &&
+          incoming().orgId == existing().orgId &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().deviceId == existing().deviceId &&
+          incoming().createdAt == existing().createdAt &&
+          isOrgMember(orgId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'deviceName', 'userUid', 'userEmail', 'branchCode', 'appVersion', 'active', 'updatedAt']);
+
+        allow delete: if false;
+      }
+
+      // --- 2i. Immutable Organization Audit Logs (Append-Only) ---
+      match /audit_logs/{logId} {
+        allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+        allow get: if isSignedIn() && isValidId(logId) && request.auth.uid in existing().memberUids;
+
+        allow create: if isSignedIn() &&
+          isValidId(orgId) &&
+          isValidId(logId) &&
+          incoming().keys().hasAll(['orgId', 'ownerUid', 'memberUids', 'actorUid', 'actorName', 'actorRole', 'module', 'action', 'summary', 'createdAt']) &&
+          incoming().keys().hasOnly(['orgId', 'ownerUid', 'memberUids', 'branchCode', 'actorUid', 'actorName', 'actorRole', 'module', 'action', 'summary', 'createdAt']) &&
+          isValidAuditLog(incoming(), orgId) &&
+          isOrgMember(orgId);
+
+        allow update, delete: if false;
+      }
+    }
+
+    // --- 0. Locked-down Admin Registry & Admin-Only Data ---
+    match /admins/{userId} {
+      allow read: if request.auth != null && request.auth.uid == userId;
+      allow write: if false; // Only editable manually in Firebase Console
+    }
+
+    match /admin_data/{document=**} {
+      allow read, write: if isAdmin();
+    }
+
+    // --- 3. Custom Billing Configuration (Admin-Only Write, Signed-In Read) ---
+    match /billing_config/{configId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isAdmin() &&
+        configId == 'global' &&
+        incoming().keys().hasAll(['upiId', 'payeeName', 'currency', 'minAmountPaise', 'configVersion', 'updatedAt']) &&
+        incoming().currency == 'INR' &&
+        incoming().minAmountPaise is int &&
+        incoming().minAmountPaise >= 100 &&
+        isStr(incoming().upiId, 5, 160) &&
+        isStr(incoming().payeeName, 2, 120) &&
+        isPastOrNowTs(incoming().updatedAt);
+      allow delete: if false;
+    }
+
+    // --- 4. Subscription Plans Catalog (Admin-Only Write, Signed-In Read) ---
+    match /subscription_plans/{planCode} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isAdmin() &&
+        isValidId(planCode) &&
+        incoming().planCode == planCode &&
+        isStr(incoming().name, 2, 120) &&
+        incoming().basePricePaise is int &&
+        incoming().basePricePaise >= 0 &&
+        (!incoming().isEnabled || incoming().basePricePaise >= 100) &&
+        incoming().durationDays is int &&
+        incoming().durationDays >= 0 &&
+        isPastOrNowTs(incoming().updatedAt);
+      allow delete: if isAdmin();
+    }
+
+    // --- 5. Immutable Subscription Orders ---
+    match /subscription_orders/{orderRef} {
+      allow get: if isSignedIn() && (isAdmin() || existing().ownerUid == request.auth.uid);
+      allow list: if isSignedIn() && (isAdmin() || existing().ownerUid == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+        isValidId(orderRef) &&
+        incoming().orderRef == orderRef &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().currency == 'INR' &&
+        incoming().exactAmountPaise is int &&
+        incoming().exactAmountPaise >= 100 &&
+        incoming().status == 'PENDING_PAYMENT' &&
+        isPastOrNowTs(incoming().createdAt) &&
+        isPastOrNowTs(incoming().updatedAt);
+
+      // Clients can NEVER modify price snapshots or self-approve orders.
+      allow update: if isSignedIn() && (
+        isAdmin() ||
+        (
+          existing().ownerUid == request.auth.uid &&
+          incoming().originalAmountPaise == existing().originalAmountPaise &&
+          incoming().appliedDiscountPaise == existing().appliedDiscountPaise &&
+          incoming().exactAmountPaise == existing().exactAmountPaise &&
+          incoming().upiIdSnapshot == existing().upiIdSnapshot &&
+          incoming().payeeNameSnapshot == existing().payeeNameSnapshot &&
+          incoming().status in ['PENDING_PAYMENT', 'AWAITING_VERIFICATION'] &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['utrReference', 'status', 'autoRenewEnabled', 'deviceModel', 'androidVersion', 'localIp', 'publicIp', 'updatedAt'])
+        )
+      );
+
+      allow delete: if isAdmin() || (
+        isSignedIn() &&
+        existing().ownerUid == request.auth.uid
+      );
+    }
+
+    // --- 6. Hashed 18-Digit Activation Codes (Admin-Only Issue/List, Decoys, Auto-Destroyed on Use) ---
+    match /activation_codes/{codeHash} {
+      allow get: if isSignedIn() && codeHash.size() == 64;
+      allow list: if isAdmin();
+
+      allow create: if isAdmin() &&
+        incoming().codeHash == codeHash &&
+        incoming().status in ['ISSUED', 'DECOY'] &&
+        incoming().amountPaise is int &&
+        incoming().amountPaise >= 100;
+
+      allow update: if isSignedIn() && (
+        isAdmin() ||
+        (
+          existing().status == 'ISSUED' &&
+          incoming().status == 'REDEEMED' &&
+          incoming().codeHash == existing().codeHash &&
+          incoming().orderRef == existing().orderRef &&
+          incoming().amountPaise == existing().amountPaise &&
+          isStr(incoming().redeemedByDeviceId, 3, 128) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'redeemedByDeviceId', 'redeemedAt'])
+        )
+      );
+
+      allow delete: if isAdmin() || (
+        isSignedIn() &&
+        codeHash.size() == 64 &&
+        existing().status == 'ISSUED'
+      );
+    }
+
+    // --- 7. Append-Only Billing Audit Logs ---
+    match /billing_audit_logs/{logId} {
+      allow get, list: if isAdmin();
+      allow create: if isSignedIn() &&
+        incoming().actorUid == request.auth.uid &&
+        isStr(incoming().action, 2, 80) &&
+        isPastOrNowTs(incoming().createdAt);
+      allow update, delete: if false;
+    }
+
+    // --- 8. Device System Info & IP Telemetry (Owner Write, Admin Read All) ---
+    match /device_telemetry/{deviceId} {
+      allow get: if isSignedIn() && (isAdmin() || existing().ownerUid == request.auth.uid);
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn() &&
+        isValidId(deviceId) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().deviceId == deviceId;
+
+      allow update: if isSignedIn() &&
+        isValidId(deviceId) &&
+        existing().ownerUid == request.auth.uid &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().deviceId == deviceId;
+
+      allow delete: if isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid);
+    }
+
+    // --- 9. Security Alerts (Honeypot / Decoy Attempt Logs, Admin Read Only) ---
+    match /security_alerts/{alertId} {
+      allow get, list: if isAdmin();
+      allow create: if isSignedIn() &&
+        incoming().actorUid == request.auth.uid &&
+        isStr(incoming().alertType, 2, 80) &&
+        isPastOrNowTs(incoming().createdAt);
+      allow update, delete: if false;
+    }
+
+    // --- 10. Customer Login Credentials, Activated Code Proof & Single-Device Session Lock ---
+    match /customer_logins/{loginId} {
+      allow get: if isSignedIn() && isValidId(loginId);
+      allow list: if isSignedIn() && (
+        isAdmin() ||
+        existing().ownerUid == request.auth.uid ||
+        (
+          existing().ownerEmail is string &&
+          request.auth.token.email is string &&
+          request.auth.token.email_verified == true &&
+          existing().ownerEmail.lower() == request.auth.token.email.lower()
+        )
+      );
+      allow create: if isSignedIn() &&
+        isValidId(loginId) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().loginId == loginId &&
+        isPastOrNowTs(incoming().createdAt);
+      allow update: if isSignedIn() && (
+        isAdmin() ||
+        (
+          incoming().loginId == existing().loginId &&
+          incoming().passwordHash == existing().passwordHash &&
+          incoming().passwordSalt == existing().passwordSalt &&
+          (!('activatedCodeHash' in existing()) || incoming().activatedCodeHash == existing().activatedCodeHash) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['isLoggedIn', 'activeSessionDeviceId', 'activeSessionDeviceName', 'updatedAt'])
+        )
+      );
+      allow delete: if isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid);
+    }
+
+    // --- 11. Admin-Only Credential & Code Recovery Vault (NO buyer read/list/update/delete) ---
+    match /admin_recovery_vault/{recordId} {
+      allow get, list, update, delete: if isAdmin();
+      allow create: if isSignedIn() &&
+        isValidId(recordId) &&
+        incoming().ownerUid == request.auth.uid &&
+        isStr(incoming().orderRef, 3, 80) &&
+        isPastOrNowTs(incoming().createdAt);
+    }
+
+    // --- 12. Permanently Revoked Login IDs & 18-Digit Activation Codes (Admin Write, Signed-In Point Lookup) ---
+    match /revoked_credentials/{revokedId} {
+      allow get: if isSignedIn() && isValidId(revokedId);
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() &&
+        isValidId(revokedId) &&
+        incoming().revokedId == revokedId &&
+        incoming().type in ['LOGIN_ID', 'ACTIVATION_CODE', 'DEVICE_ID'] &&
+        isStr(incoming().targetKey, 3, 128) &&
+        incoming().revokedByUid == request.auth.uid &&
+        isPastOrNowTs(incoming().createdAt);
+      allow delete: if isAdmin();
+    }
+
+    // --- 13. Automatic Plan Expiry Notification Queue (Push / Email / WhatsApp) ---
+    match /expiry_notifications/{notifId} {
+      allow get: if isSignedIn() && (isAdmin() || existing().ownerUid == request.auth.uid);
+      allow list: if isSignedIn() && (isAdmin() || existing().ownerUid == request.auth.uid);
+      allow create: if isSignedIn() &&
+        isValidId(notifId) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().status == 'QUEUED' &&
+        isStr(incoming().planName, 1, 120) &&
+        isPastOrNowTs(incoming().createdAt);
+      allow update: if isAdmin() || (
+        isSignedIn() &&
+        existing().ownerUid == request.auth.uid &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().status == 'QUEUED'
+      );
+      allow delete: if isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid);
+    }
+
+    // --- 14. 2-Day User Activity Logs (User Create Own, Strictly <= 2d TTL, Admin Read/List/Delete) ---
+    match /user_activity_logs/{activityId} {
+      allow get, list: if isAdmin();
+      allow delete: if isAdmin() || (isSignedIn() && existing().actorUid == request.auth.uid);
+      allow create: if isSignedIn() &&
+        isValidId(activityId) &&
+        incoming().activityId == activityId &&
+        incoming().actorUid == request.auth.uid &&
+        isStr(incoming().eventType, 2, 60) &&
+        isStr(incoming().summary, 1, 260) &&
+        incoming().createdAtMillis is int &&
+        incoming().expiresAtMillis is int &&
+        incoming().expiresAtMillis > incoming().createdAtMillis &&
+        incoming().expiresAtMillis <= incoming().createdAtMillis + 172860000 &&
+        isPastOrNowTs(incoming().createdAt);
+      allow update: if false;
+    }
+
+    // --- 15. Owner-Published App Update APK Metadata & Binary Chunks (Admin Write, Signed-In Read) ---
+    match /app_updates/{updateId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isAdmin() &&
+        isValidId(updateId) &&
+        incoming().updateId == updateId &&
+        isStr(incoming().fileName, 3, 200) &&
+        isStr(incoming().downloadUrl, 10, 1000) &&
+        incoming().fileSizeBytes is int &&
+        incoming().fileSizeBytes > 0 &&
+        incoming().fileSizeBytes <= 104857600 &&
+        incoming().uploadedAtMillis is int;
+      allow delete: if isAdmin();
+
+      match /chunks/{chunkId} {
+        allow get, list: if isSignedIn();
+        allow create, update: if isAdmin() &&
+          isValidId(updateId) &&
+          isValidId(chunkId) &&
+          incoming().releaseId == updateId &&
+          incoming().index is int &&
+          incoming().index >= 0 &&
+          incoming().index <= 1500 &&
+          incoming().data is bytes &&
+          incoming().data.size() > 0 &&
+          incoming().data.size() <= 900000;
+        allow delete: if isAdmin();
+      }
+    }
+
+  }
+}
