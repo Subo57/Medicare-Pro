@@ -1,0 +1,21 @@
+ M app/build.gradle.kts
+ M app/proguard-rules.pro
+ M app/src/main/AndroidManifest.xml
+ M app/src/main/java/com/example/MainActivity.kt
+ M app/src/main/java/com/example/MediCareApplication.kt
+ M app/src/main/java/com/example/ui/navigation/MediCareApp.kt
+ M app/src/main/java/com/example/ui/screens/SettingsScreen.kt
+?? app/src/main/java/com/example/api/
+?? app/src/main/java/com/example/data/UpiPaymentRepository.kt
+?? app/src/main/java/com/example/data/local/EntitlementCacheEntity.kt
+?? app/src/main/java/com/example/data/local/LicenseCacheEntity.kt
+?? app/src/main/java/com/example/data/local/LicenseDao.kt
+?? app/src/main/java/com/example/data/local/LicenseDatabase.kt
+?? app/src/main/java/com/example/data/local/SubscriptionCacheEntity.kt
+?? app/src/main/java/com/example/licensing/
+?? app/src/main/java/com/example/security/
+?? app/src/main/java/com/example/ui/components/PremiumFeatureGate.kt
+?? app/src/main/java/com/example/ui/screens/LicenseVaultScreen.kt
+?? app/src/main/java/com/example/upi/
+?? app/src/main/java/com/example/viewmodel/LicenseVaultViewModel.kt
+?? app/src/main/java/com/example/worker/
