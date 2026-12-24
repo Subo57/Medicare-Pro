@@ -4,8 +4,6 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.*
-import com.example.data.repository.AppUpdateInfo
-import com.example.data.repository.AppUpdateManager
 import com.example.utils.LocalDriveAutoBackupManager
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -18,62 +16,6 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class LocalDriveBackupAndApkUploadTest {
-
-    @Test
-    fun updateUrlAndErrorFormattingWorkWithoutFirestore() {
-        val apk24Mb = (24.1 * 1024 * 1024).toLong()
-        val count = AppUpdateManager.computeChunkCount(apk24Mb, AppUpdateInfo.DEFAULT_CHUNK_SIZE_BYTES)
-        assertTrue("Expected > 100 chunks for 24.1 MB @ 128 KB, got $count", count in 190..200)
-        assertTrue("Must stay well within MAX_CHUNK_INDEX=1500", count <= AppUpdateManager.MAX_CHUNK_INDEX)
-
-        val err = AppUpdateManager.parseRestErrorMessage(
-            """{"error":{"code":403,"message":"Missing or insufficient permissions."}}""",
-            403
-        )
-        assertEquals("HTTP 403: Missing or insufficient permissions.", err)
-
-        val quotaErr = AppUpdateManager.parseRestErrorMessage(
-            """{"error":{"code":429,"message":"Quota exceeded.","status":"RESOURCE_EXHAUSTED"}}""",
-            429
-        )
-        assertTrue(quotaErr.contains("free daily quota", ignoreCase = true))
-
-        assertEquals(
-            "https://drive.google.com/uc?export=download&id=1AbCdEfGhIjKlMnOp&confirm=t",
-            AppUpdateManager.normalizeDownloadUrl("https://drive.google.com/file/d/1AbCdEfGhIjKlMnOp/view?usp=sharing")
-        )
-        assertEquals(
-            "https://www.dropbox.com/s/xyz/app.apk?dl=1",
-            AppUpdateManager.normalizeDownloadUrl("https://www.dropbox.com/s/xyz/app.apk?dl=0")
-        )
-        assertEquals(
-            "https://files.catbox.moe/abc123.apk",
-            AppUpdateManager.normalizeDownloadUrl("https://files.catbox.moe/abc123.apk")
-        )
-
-        val driveHtml = """
-            <form id="download-form" action="https://drive.usercontent.google.com/download" method="get">
-              <input type="hidden" name="id" value="1AbC">
-              <input type="hidden" name="confirm" value="t">
-              <input type="hidden" name="uuid" value="xyz-999">
-            </form>
-        """.trimIndent()
-        val confirmUrl = AppUpdateManager.extractGoogleDriveConfirmUrl(driveHtml)
-        assertNotNull(confirmUrl)
-        assertTrue(confirmUrl!!.startsWith("https://drive.usercontent.google.com/download?"))
-        assertTrue(confirmUrl.contains("uuid=xyz-999"))
-
-        // UPLOADING drafts must never be shown to buyers
-        val draft = AppUpdateInfo(
-            updateId = "upd_1",
-            fileName = "test.apk",
-            chunkCount = 10,
-            status = AppUpdateInfo.STATUS_UPLOADING
-        )
-        assertFalse(draft.isAvailable())
-        val ready = draft.copy(status = AppUpdateInfo.STATUS_READY)
-        assertTrue(ready.isAvailable())
-    }
 
     @Test
     fun fullJsonAndCsvBackupRestoreSurvivesDataWipeWithoutDuplicates() = runBlocking {

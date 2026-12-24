@@ -27,8 +27,6 @@ data class NotificationCenterState(
     val vibrationEnabled: Boolean = true,
     val permanentNotifications: Boolean = false,
     val downloadProgressEnabled: Boolean = true,
-    val orderUpdatesEnabled: Boolean = true,
-    val subscriptionRemindersEnabled: Boolean = true,
     val expiryAlertsEnabled: Boolean = true,
     val inventoryAlertsEnabled: Boolean = true,
     val payablesAlertsEnabled: Boolean = true
@@ -60,8 +58,6 @@ object NotificationCenterPreferences {
     private const val KEY_VIBRATION = "vibration_enabled"
     private const val KEY_PERMANENT = "permanent_notifications"
     private const val KEY_CAT_DOWNLOAD = "cat_download_progress"
-    private const val KEY_CAT_ORDERS = "cat_order_updates"
-    private const val KEY_CAT_SUBS = "cat_subscription_reminders"
     private const val KEY_CAT_EXPIRY = "cat_expiry_alerts"
     private const val KEY_CAT_INVENTORY = "cat_inventory_alerts"
     private const val KEY_CAT_PAYABLES = "cat_payables_alerts"
@@ -78,8 +74,6 @@ object NotificationCenterPreferences {
             vibrationEnabled = prefs.getBoolean(KEY_VIBRATION, true),
             permanentNotifications = prefs.getBoolean(KEY_PERMANENT, false),
             downloadProgressEnabled = prefs.getBoolean(KEY_CAT_DOWNLOAD, true),
-            orderUpdatesEnabled = prefs.getBoolean(KEY_CAT_ORDERS, true),
-            subscriptionRemindersEnabled = prefs.getBoolean(KEY_CAT_SUBS, true),
             expiryAlertsEnabled = prefs.getBoolean(KEY_CAT_EXPIRY, true),
             inventoryAlertsEnabled = prefs.getBoolean(KEY_CAT_INVENTORY, true),
             payablesAlertsEnabled = prefs.getBoolean(KEY_CAT_PAYABLES, true)
@@ -97,8 +91,6 @@ object NotificationCenterPreferences {
             .putBoolean(KEY_VIBRATION, state.vibrationEnabled)
             .putBoolean(KEY_PERMANENT, state.permanentNotifications)
             .putBoolean(KEY_CAT_DOWNLOAD, state.downloadProgressEnabled)
-            .putBoolean(KEY_CAT_ORDERS, state.orderUpdatesEnabled)
-            .putBoolean(KEY_CAT_SUBS, state.subscriptionRemindersEnabled)
             .putBoolean(KEY_CAT_EXPIRY, state.expiryAlertsEnabled)
             .putBoolean(KEY_CAT_INVENTORY, state.inventoryAlertsEnabled)
             .putBoolean(KEY_CAT_PAYABLES, state.payablesAlertsEnabled)
@@ -113,20 +105,6 @@ object NotificationCenterPreferences {
             title = "Download Progress",
             subtitle = "Notification for file download progress",
             enabled = state.downloadProgressEnabled
-        ),
-        NotificationCategoryMeta(
-            id = "order_updates",
-            channelId = BuyerOrderNotificationHelper.CHANNEL_ID,
-            title = "Order Confirmation & Payment Alerts",
-            subtitle = "Instant push alerts when subscription orders are approved or denied",
-            enabled = state.orderUpdatesEnabled
-        ),
-        NotificationCategoryMeta(
-            id = "subscription_reminders",
-            channelId = SubscriptionReminderWorker.CHANNEL_ID,
-            title = "Subscription & Auto-Renew Reminders",
-            subtitle = "Alerts before your paid MediCare Pro plan expires",
-            enabled = state.subscriptionRemindersEnabled
         ),
         NotificationCategoryMeta(
             id = "expiry_alerts",
@@ -156,9 +134,6 @@ object NotificationCenterPreferences {
         if (!state.showNotifications) return false
         return when (channelId) {
             CHANNEL_DOWNLOAD_PROGRESS -> state.downloadProgressEnabled
-            BuyerOrderNotificationHelper.CHANNEL_ID,
-            AdminOrderNotificationHelper.CHANNEL_ID -> state.orderUpdatesEnabled
-            SubscriptionReminderWorker.CHANNEL_ID -> state.subscriptionRemindersEnabled
             InventoryAlertWorker.CHANNEL_EXPIRY -> state.expiryAlertsEnabled
             InventoryAlertWorker.CHANNEL_INVENTORY -> state.inventoryAlertsEnabled
             InventoryAlertWorker.CHANNEL_PAYABLES -> state.payablesAlertsEnabled
@@ -254,24 +229,6 @@ object NotificationCenterPreferences {
                     defaultHigh = false
                 ),
                 buildChannel(
-                    BuyerOrderNotificationHelper.CHANNEL_ID,
-                    "Order Confirmation & Payment Alerts",
-                    "Instant push notifications when your MediCare Pro subscription order is approved or denied",
-                    defaultHigh = true
-                ),
-                buildChannel(
-                    AdminOrderNotificationHelper.CHANNEL_ID,
-                    "Admin Order Confirmation Alerts",
-                    "Instant confirmation & denial notifications when buyers generate new orders",
-                    defaultHigh = true
-                ),
-                buildChannel(
-                    SubscriptionReminderWorker.CHANNEL_ID,
-                    "Subscription & Auto-Renew Reminders",
-                    "Alerts before your MediCare Pro paid subscription expires",
-                    defaultHigh = true
-                ),
-                buildChannel(
                     InventoryAlertWorker.CHANNEL_EXPIRY,
                     "Expiry Safety Alerts",
                     "Expired and near-expiry medicine batch notifications",
@@ -298,7 +255,6 @@ object NotificationCenterPreferences {
         fileName: String,
         completed: Boolean = true
     ): Boolean {
-        if (AdminOrderNotificationHelper.isCurrentlyAdminSession()) return false
         if (!isChannelDispatchAllowed(context, CHANNEL_DOWNLOAD_PROGRESS)) return false
         ensureAllChannels(context)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -323,53 +279,6 @@ object NotificationCenterPreferences {
         return runCatching {
             NotificationManagerCompat.from(context)
                 .notify(44_100 + ((fileName.hashCode() and 0x7FFFFFFF) % 500), builder.build())
-            true
-        }.getOrDefault(false)
-    }
-
-    fun notifyApkDownloadProgress(
-        context: Context,
-        fileName: String,
-        percent: Int,
-        completed: Boolean = false,
-        failed: Boolean = false,
-        errorMessage: String? = null
-    ): Boolean {
-        if (AdminOrderNotificationHelper.isCurrentlyAdminSession()) return false
-        ensureAllChannels(context)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            return false
-        }
-        val clamped = percent.coerceIn(0, 100)
-        val title = when {
-            failed -> "Update Download Failed"
-            completed -> "Download Complete"
-            else -> "Downloading.. $clamped%"
-        }
-        val body = when {
-            failed -> errorMessage?.ifBlank { "Could not download $fileName." } ?: "Could not download $fileName."
-            completed -> "$fileName saved to Downloads."
-            else -> "Downloading $fileName ($clamped%)"
-        }
-        val builder = NotificationCompat.Builder(context, CHANNEL_DOWNLOAD_PROGRESS)
-            .setSmallIcon(R.drawable.ic_stat_medicare)
-            .setContentTitle(title)
-            .setContentText(body)
-            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
-            .setOnlyAlertOnce(true)
-            .setOngoing(!completed && !failed)
-            .setAutoCancel(completed || failed)
-        if (!completed && !failed) {
-            builder.setProgress(100, clamped, false)
-        } else {
-            builder.setProgress(0, 0, false)
-        }
-        applyPreferencesToBuilder(context, builder, title, body, highImportanceByDefault = false)
-        return runCatching {
-            NotificationManagerCompat.from(context).notify(44_999, builder.build())
             true
         }.getOrDefault(false)
     }
@@ -428,13 +337,10 @@ object NotificationCenterPreferences {
     }
 
     fun cancelAllUserNotifications(context: Context) {
-        BuyerOrderNotificationHelper.cancelAllBuyerNotifications(context)
         runCatching {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 val userChannels = setOf(
-                    BuyerOrderNotificationHelper.CHANNEL_ID,
-                    SubscriptionReminderWorker.CHANNEL_ID,
                     InventoryAlertWorker.CHANNEL_EXPIRY,
                     InventoryAlertWorker.CHANNEL_INVENTORY,
                     InventoryAlertWorker.CHANNEL_PAYABLES,

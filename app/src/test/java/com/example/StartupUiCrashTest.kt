@@ -27,23 +27,19 @@ class StartupUiCrashTest {
     val composeRule = createAndroidComposeRule<MainActivity>()
 
     @Test
-    fun coldStart_rendersSubscriptionLockScreenAndScrollsWithoutCrashing() {
+    fun coldStart_opensDashboardDirectlyWithoutLockScreenOrCrash() {
         val uncaught = CopyOnWriteArrayList<Throwable>()
         val prev = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { _, t -> uncaught.add(t) }
         try {
-            composeRule.waitUntil(timeoutMillis = 4_000L) {
-                val nodes = composeRule.onAllNodes(hasTestTag("subscription_lock_list")).fetchSemanticsNodes()
+            composeRule.waitUntil(timeoutMillis = 6_000L) {
+                val nodes = composeRule.onAllNodes(hasTestTag("dashboard_brand_header")).fetchSemanticsNodes()
                 if (nodes.isEmpty()) {
                     System.err.println("WAITING_ROOT:\n" + runCatching { composeRule.onRoot().printToString() }.getOrNull())
                 }
                 nodes.isNotEmpty()
             }
-
-
-            composeRule.onNodeWithTag("subscription_lock_list")
-
-                .performScrollToNode(hasTestTag("lock_cloud_sign_in_btn"))
+            composeRule.onNodeWithTag("dashboard_brand_header").assertExists()
             composeRule.waitForIdle()
             assertTrue(
                 "Unexpected uncaught exceptions: ${uncaught.map { it.stackTraceToString() }}",

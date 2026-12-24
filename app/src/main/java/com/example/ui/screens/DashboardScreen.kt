@@ -71,8 +71,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.data.repository.AppUpdateDownloadState
-import com.example.data.repository.AppUpdateInfo
 import com.example.domain.AppLanguage
 import com.example.domain.PharmacyFormatters
 import com.example.ui.components.KpiCard
@@ -109,9 +107,6 @@ fun DashboardScreen(
     onOpenBiDashboard: () -> Unit = {},
     unreadNotificationCount: Int = 0,
     onOpenNotifications: () -> Unit = {},
-    buyerUpdateState: AppUpdateDownloadState? = null,
-    onDownloadAppUpdate: (AppUpdateInfo) -> Unit = {},
-    onInstallAppUpdate: (AppUpdateDownloadState.ReadyToInstall) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val sem = LocalSemanticColors.current
@@ -151,135 +146,6 @@ fun DashboardScreen(
                     unreadNotificationCount = unreadNotificationCount,
                     onOpenNotifications = onOpenNotifications
                 )
-            }
-
-            if (buyerUpdateState != null) {
-                item(key = "new_update_available_btn", contentType = "update_cta") {
-                    val info = buyerUpdateState.info
-                    val detail = listOfNotNull(
-                        info.versionLabel.takeIf { it.isNotBlank() },
-                        info.formattedSize().takeIf { it.isNotBlank() }
-                    ).joinToString(" • ").ifBlank { "Latest APK update" }
-
-                    val containerColor = when (buyerUpdateState) {
-                        is AppUpdateDownloadState.Failed -> MaterialTheme.colorScheme.errorContainer
-                        is AppUpdateDownloadState.ReadyToInstall -> sem.successContainer
-                        else -> MaterialTheme.colorScheme.primaryContainer
-                    }
-                    val contentColor = when (buyerUpdateState) {
-                        is AppUpdateDownloadState.Failed -> MaterialTheme.colorScheme.onErrorContainer
-                        is AppUpdateDownloadState.ReadyToInstall -> MaterialTheme.colorScheme.onSurface
-                        else -> MaterialTheme.colorScheme.onPrimaryContainer
-                    }
-                    val accentColor = when (buyerUpdateState) {
-                        is AppUpdateDownloadState.Failed -> MaterialTheme.colorScheme.error
-                        is AppUpdateDownloadState.ReadyToInstall -> sem.success
-                        else -> MaterialTheme.colorScheme.primary
-                    }
-                    val isClickable = buyerUpdateState !is AppUpdateDownloadState.Downloading
-                    val onCardClick: () -> Unit = {
-                        when (buyerUpdateState) {
-                            is AppUpdateDownloadState.Available -> onDownloadAppUpdate(buyerUpdateState.info)
-                            is AppUpdateDownloadState.Failed -> onDownloadAppUpdate(buyerUpdateState.info)
-                            is AppUpdateDownloadState.ReadyToInstall -> onInstallAppUpdate(buyerUpdateState)
-                            is AppUpdateDownloadState.Downloading -> {}
-                        }
-                    }
-
-                    val titleText = when (buyerUpdateState) {
-                        is AppUpdateDownloadState.Available -> "New Update Available"
-                        is AppUpdateDownloadState.Downloading -> "Downloading.. ${buyerUpdateState.percent.coerceIn(0, 100)}%"
-                        is AppUpdateDownloadState.Failed -> "Retry Download"
-                        is AppUpdateDownloadState.ReadyToInstall -> "Install Now"
-                    }
-                    val subtitleText = when (buyerUpdateState) {
-                        is AppUpdateDownloadState.Available -> detail
-                        is AppUpdateDownloadState.Downloading -> "$detail • Please wait"
-                        is AppUpdateDownloadState.Failed -> buyerUpdateState.errorMessage.ifBlank { "Download failed — tap to retry" }
-                        is AppUpdateDownloadState.ReadyToInstall -> "Download complete (100%) • Tap to install ${info.versionLabel.ifBlank { "update" }}"
-                    }
-                    val iconVector = when (buyerUpdateState) {
-                        is AppUpdateDownloadState.Available -> Icons.Rounded.Download
-                        is AppUpdateDownloadState.Downloading -> Icons.Rounded.Download
-                        is AppUpdateDownloadState.Failed -> Icons.Rounded.Refresh
-                        is AppUpdateDownloadState.ReadyToInstall -> Icons.Rounded.SystemUpdate
-                    }
-                    val tag = when (buyerUpdateState) {
-                        is AppUpdateDownloadState.Available -> "dashboard_new_update_btn"
-                        is AppUpdateDownloadState.Downloading -> "dashboard_update_downloading_btn"
-                        is AppUpdateDownloadState.Failed -> "dashboard_retry_update_btn"
-                        is AppUpdateDownloadState.ReadyToInstall -> "dashboard_install_now_btn"
-                    }
-
-                    Surface(
-                        onClick = onCardClick,
-                        enabled = isClickable,
-                        shape = RoundedCornerShape(16.dp),
-                        color = containerColor,
-                        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.45f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag(tag)
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = accentColor,
-                                    modifier = Modifier.size(40.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = iconVector,
-                                            contentDescription = titleText,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(22.dp)
-                                        )
-                                    }
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = titleText,
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = contentColor
-                                    )
-                                    Text(
-                                        text = subtitleText,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = contentColor.copy(alpha = 0.85f),
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                if (isClickable) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                                        contentDescription = null,
-                                        tint = accentColor
-                                    )
-                                }
-                            }
-
-                            if (buyerUpdateState is AppUpdateDownloadState.Downloading) {
-                                LinearProgressIndicator(
-                                    progress = { buyerUpdateState.percent.coerceIn(0, 100) / 100f },
-                                    color = accentColor,
-                                    trackColor = accentColor.copy(alpha = 0.2f),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                            }
-                        }
-                    }
-                }
             }
 
             // Critical alert strip when expired or low stock exists

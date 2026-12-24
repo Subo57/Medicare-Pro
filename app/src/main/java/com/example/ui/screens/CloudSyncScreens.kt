@@ -164,7 +164,7 @@ fun CloudSyncDashboardScreen(
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                                 )
                                 Text(
-                                    "Saves .json + .csv in Drive/Medicare Pro (no Firestore quota)",
+                                    "Saves .json + .csv in Drive/Medicare Pro",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

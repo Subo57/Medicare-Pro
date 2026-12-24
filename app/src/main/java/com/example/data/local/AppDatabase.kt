@@ -77,17 +77,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SyncCheckpointEntity::class,
         DeviceRegistrationEntity::class,
         OrganizationAuditLogEntity::class,
-        MedicineCatalogHistoryEntity::class,
-        // Custom Billing, UPI QR & App Lock entities (v7)
-        BillingConfigEntity::class,
-        SubscriptionPlanEntity::class,
-        SubscriptionOrderEntity::class,
-        ActivationCodeEntity::class,
-        AppSubscriptionStateEntity::class,
-        BillingAuditLogEntity::class,
-        UserActivityEntity::class
+        MedicineCatalogHistoryEntity::class
     ],
-    version = 10,
+    version = 11,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -109,7 +101,6 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun stage5Dao(): Stage5Dao
     abstract fun analyticsQueryDao(): AnalyticsQueryDao
     abstract fun stage7Dao(): Stage7Dao
-    abstract fun subscriptionDao(): SubscriptionDao
 
     companion object {
         @Volatile
@@ -1856,6 +1847,18 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DROP TABLE IF EXISTS `activation_codes`")
+                db.execSQL("DROP TABLE IF EXISTS `subscription_orders`")
+                db.execSQL("DROP TABLE IF EXISTS `subscription_plans`")
+                db.execSQL("DROP TABLE IF EXISTS `billing_config`")
+                db.execSQL("DROP TABLE IF EXISTS `app_subscription_state`")
+                db.execSQL("DROP TABLE IF EXISTS `billing_audit_logs`")
+                db.execSQL("DROP TABLE IF EXISTS `user_activity_logs`")
+            }
+        }
+
         private const val DATABASE_NAME = "medicare_pro_db"
         private val SQLITE_MAGIC_HEADER = "SQLite format 3\u0000".toByteArray(Charsets.US_ASCII)
 
@@ -1898,7 +1901,8 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_6_7,
                         MIGRATION_7_8,
                         MIGRATION_8_9,
-                        MIGRATION_9_10
+                        MIGRATION_9_10,
+                        MIGRATION_10_11
                     )
                     .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
                     .build()

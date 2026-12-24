@@ -35,10 +35,6 @@ class ScheduledReportWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
-        if (AdminOrderNotificationHelper.isCurrentlyAdminSession()) {
-            cancel(applicationContext)
-            return Result.success()
-        }
         val db = AppDatabase.getInstance(applicationContext)
         val repo = Stage5Repository(db)
         repo.ensureDefaultsSeeded()
@@ -114,10 +110,6 @@ class ScheduledReportWorker(
         }
 
         fun schedulePeriodic(context: Context) {
-            if (AdminOrderNotificationHelper.isCurrentlyAdminSession()) {
-                cancel(context)
-                return
-            }
             runCatching {
                 ensureChannel(context)
                 val req = PeriodicWorkRequestBuilder<ScheduledReportWorker>(6, TimeUnit.HOURS).build()
@@ -136,7 +128,6 @@ class ScheduledReportWorker(
         }
 
         private fun postLocalNotification(context: Context, id: Int, title: String, body: String) {
-            if (AdminOrderNotificationHelper.isCurrentlyAdminSession()) return
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
             ) return

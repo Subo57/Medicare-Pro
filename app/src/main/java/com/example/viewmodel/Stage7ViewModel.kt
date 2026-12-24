@@ -6,7 +6,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.*
-import com.example.data.remote.friendlyFirestoreMessage
 import com.example.data.repository.CloudSyncRepository
 import com.example.data.repository.MultiBranchRepository
 import com.example.data.repository.Stage5Repository
@@ -496,10 +495,12 @@ class Stage7ViewModel(
                 cloudSyncRepo.saveBackupToDevice(updateCheckpoint = true)
                     .onSuccess { res ->
                         refreshDeviceBackups()
-                        _message.tryEmit("Cloud unavailable (${friendlyFirestoreMessage(err)}) — saved ${res.totalRecords} records safely on this device instead.")
+                        val reason = err.message?.takeIf { it.isNotBlank() } ?: "Offline or unavailable"
+                        _message.tryEmit("Cloud unavailable ($reason) — saved ${res.totalRecords} records safely on this device instead.")
                     }
                     .onFailure {
-                        _message.tryEmit(friendlyFirestoreMessage(err))
+                        val reason = err.message?.takeIf { it.isNotBlank() } ?: "Unable to sync right now. Please try again."
+                        _message.tryEmit(reason)
                     }
             }
         }

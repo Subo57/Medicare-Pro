@@ -3,10 +3,8 @@ package com.example.data.local
 import android.content.Context
 import java.security.MessageDigest
 
-import com.example.domain.SubscriptionEngine
-
 /**
- * Local hashed authorization manager for privileged actions:
+ * Local hashed authorization manager for privileged pharmacy staff actions:
  * - Admin password verification for modifying saved records & switching roles
  * - Pricing / discount authorization
  * - Price modification
@@ -15,7 +13,6 @@ import com.example.domain.SubscriptionEngine
  */
 class BillingAuthManager(context: Context) {
     private val prefs = context.getSharedPreferences("medicare_auth_prefs", Context.MODE_PRIVATE)
-    private val credPrefs = context.getSharedPreferences("medicare_credentials_prefs", Context.MODE_PRIVATE)
 
     fun isPinConfigured(): Boolean = prefs.contains(KEY_PIN_HASH)
 
@@ -30,14 +27,6 @@ class BillingAuthManager(context: Context) {
         if (trimmed.isBlank()) return false
         val customHash = prefs.getString(KEY_ADMIN_PASSWORD_HASH, null)
         if (customHash != null && hashPin(trimmed) == customHash) return true
-
-        // Verify against issued / stored buyer customer login password if present
-        val salt = credPrefs.getString("password_salt", "").orEmpty()
-        val hash = credPrefs.getString("password_hash", "").orEmpty()
-        if (salt.isNotBlank() && hash.isNotBlank()) {
-            val computed = SubscriptionEngine.hashLoginPassword(salt, trimmed)
-            if (SubscriptionEngine.constantTimeHashEquals(hash, computed)) return true
-        }
 
         // Fallbacks: default admin password or PIN hash
         val savedPinHash = prefs.getString(KEY_PIN_HASH, null) ?: hashPin(DEFAULT_PIN)

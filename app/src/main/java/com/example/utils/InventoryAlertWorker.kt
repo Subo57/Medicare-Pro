@@ -37,10 +37,6 @@ class InventoryAlertWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
-        if (AdminOrderNotificationHelper.isCurrentlyAdminSession()) {
-            cancel(applicationContext)
-            return Result.success()
-        }
         val db = AppDatabase.getInstance(applicationContext)
         val auth = BillingAuthManager(applicationContext)
         if (!auth.areAlertsEnabled()) return Result.success()
@@ -294,10 +290,6 @@ class InventoryAlertWorker(
         private const val WORK_NAME = "medicare_daily_inventory_alerts"
 
         fun schedulePeriodic(context: Context) {
-            if (AdminOrderNotificationHelper.isCurrentlyAdminSession()) {
-                cancel(context)
-                return
-            }
             runCatching {
                 val request = PeriodicWorkRequestBuilder<InventoryAlertWorker>(12, TimeUnit.HOURS).build()
                 WorkManager.getInstance(context).enqueueUniquePeriodicWork(
@@ -325,7 +317,6 @@ class InventoryAlertWorker(
             title: String,
             body: String
         ) {
-            if (AdminOrderNotificationHelper.isCurrentlyAdminSession()) return
             if (!NotificationCenterPreferences.isChannelDispatchAllowed(context, channelId)) return
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED

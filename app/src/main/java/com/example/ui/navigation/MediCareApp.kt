@@ -102,8 +102,6 @@ import com.example.domain.BusinessPerformanceEngine
 import com.example.domain.CartLineInput
 import com.example.domain.GstEngine
 import com.example.domain.InvoiceTemplate
-import com.example.domain.SubscriptionEngine
-import com.example.utils.InstalledUpiAppsHelper
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.screens.AddPrescriptionScreen
 import com.example.ui.screens.AuditLogScreen
@@ -200,7 +198,6 @@ import com.example.ui.screens.SyncConflictsScreen
 import com.example.ui.screens.findActivity
 import com.example.viewmodel.Stage4ViewModel
 import com.example.viewmodel.Stage7ViewModel
-import com.example.viewmodel.SubscriptionViewModel
 import androidx.compose.runtime.key
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -310,31 +307,13 @@ fun MediCareApp(
     purchaseViewModel: PurchaseViewModel,
     stage4ViewModel: Stage4ViewModel,
     stage5ViewModel: Stage5ViewModel,
-    stage7ViewModel: Stage7ViewModel,
-    subscriptionSummaryText: String = "",
-    autoRenewEnabled: Boolean = true,
-    onToggleAutoRenew: (Boolean) -> Unit = {},
-    showCustomerLogout: Boolean = false,
-    onLogoutCustomer: () -> Unit = {},
-    subscriptionViewModel: SubscriptionViewModel? = null,
-    isReadOnly: Boolean = false
+    stage7ViewModel: Stage7ViewModel
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val billingState by billingViewModel.uiState.collectAsStateWithLifecycle()
     val stage3State by purchaseViewModel.uiState.collectAsStateWithLifecycle()
     val stage4State by stage4ViewModel.uiState.collectAsStateWithLifecycle()
     val stage5State by stage5ViewModel.uiState.collectAsStateWithLifecycle()
-    val buyerUpdateState = if (subscriptionViewModel != null) {
-        subscriptionViewModel.buyerUpdateState.collectAsStateWithLifecycle().value
-    } else {
-        null
-    }
-    val subAppState = if (subscriptionViewModel != null) {
-        subscriptionViewModel.appState.collectAsStateWithLifecycle().value
-    } else {
-        null
-    }
-    val isPlanActivated = subAppState?.isUnlocked == true
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val navController = rememberNavController()
@@ -343,34 +322,14 @@ fun MediCareApp(
     val currentRoute = backStackEntry?.destination?.route ?: Routes.DASHBOARD
     var showQuitDialog by remember { mutableStateOf(false) }
 
-    val guardWrite: (() -> Unit) -> Unit = { action ->
-        if (isReadOnly) {
-            scope.launch {
-                snackbarHostState.showSnackbar(
-                    "Buyer Read-Only Mode: Record modification is restricted."
-                )
-            }
-        } else {
-            action()
-        }
-    }
+    val guardWrite: (() -> Unit) -> Unit = { action -> action() }
 
     BackHandler(enabled = currentRoute == Routes.DASHBOARD) {
         showQuitDialog = true
     }
 
-
     LaunchedEffect(Unit) {
         NotificationCenterPreferences.ensureAllChannels(context)
-        subscriptionViewModel?.refreshBuyerUpdateState()
-    }
-
-    LaunchedEffect(currentRoute) {
-        subscriptionViewModel?.logActivity(
-            eventType = "SCREEN_VISIT",
-            screenName = currentRoute,
-            summary = "Visited $currentRoute screen"
-        )
     }
 
     val unreadNotificationCount = remember(stage3State.notifications, currentRoute) {
@@ -455,18 +414,8 @@ fun MediCareApp(
                 is BillingEvent.CheckoutSuccess -> {
                     showPaymentSheet = false
                     completedInvoiceDialog = event.invoiceFull
-                    subscriptionViewModel?.logActivity(
-                        eventType = "BILLING_SALE",
-                        screenName = Routes.BILLING,
-                        summary = "Created GST invoice ${event.invoiceFull.invoice.invoiceNumber} (${GstEngine.formatPaise(event.invoiceFull.invoice.grandTotalPaise)})"
-                    )
                 }
                 is BillingEvent.ReturnSuccess -> {
-                    subscriptionViewModel?.logActivity(
-                        eventType = "SALES_RETURN",
-                        screenName = "sales_return",
-                        summary = "Issued credit note ${event.creditNoteNumber} (${GstEngine.formatPaise(event.refundPaise)})"
-                    )
                     showAppSnackbar(
                         "Credit Note ${event.creditNoteNumber} issued (${GstEngine.formatPaise(event.refundPaise)})"
                     )
@@ -745,34 +694,6 @@ fun MediCareApp(
                     }
 
                     Column(modifier = Modifier.weight(1f).fillMaxSize()) {
-                        if (isReadOnly) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.tertiaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("buyer_read_only_banner")
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Visibility,
-                                        contentDescription = "Read-Only Mode",
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Text(
-                                        text = "Buyer Read-Only Mode • License Verified Online",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                            }
-                        }
                         Box(modifier = Modifier.weight(1f).fillMaxSize()) {
                         CompositionLocalProvider(LocalExportFolderController provides exportFolderController) {
                             NavHost(
@@ -821,22 +742,7 @@ fun MediCareApp(
                                         navController.navigate(Routes.BI_DASHBOARD)
                                     },
                                     unreadNotificationCount = unreadNotificationCount,
-                                    onOpenNotifications = { navController.navigate(Routes.NOTIFICATION_CENTER) },
-                                    buyerUpdateState = if (isPlanActivated) buyerUpdateState else null,
-                                    onDownloadAppUpdate = { info ->
-                                        subscriptionViewModel?.downloadAvailableAppUpdate(info)
-                                        scope.launch {
-                                            snackbarHostState.showSnackbar("Downloading update.. progress shown on button and notifications.")
-                                        }
-                                    },
-                                    onInstallAppUpdate = { readyState ->
-                                        val launched = subscriptionViewModel?.installDownloadedUpdate(context, readyState) == true
-                                        if (!launched) {
-                                            scope.launch {
-                                                snackbarHostState.showSnackbar("Allow 'Install unknown apps' for MediCare Pro, then tap Install Now again.")
-                                            }
-                                        }
-                                    }
+                                    onOpenNotifications = { navController.navigate(Routes.NOTIFICATION_CENTER) }
                                 )
                             }
 
@@ -989,7 +895,10 @@ fun MediCareApp(
                                     val mgr = driveDbMgr ?: return
                                     scope.launch {
                                         if (action == "BACKUP") {
-                                            val email = subscriptionViewModel?.cloudUserEmail?.value.orEmpty()
+                                            val email = context.getSharedPreferences(
+                                                com.example.utils.GoogleOAuthConfig.CLOUD_AUTH_PREFS,
+                                                Context.MODE_PRIVATE
+                                            ).getString(com.example.utils.GoogleOAuthConfig.KEY_VERIFIED_EMAIL, "").orEmpty()
                                             mgr.backupDatabaseToDrive(token, email)
                                                 .onSuccess { st ->
                                                     snackbarHostState.showSnackbar("Backed up ${st.totalRecords} records to Google Drive/Medicare Pro.")
@@ -1060,9 +969,16 @@ fun MediCareApp(
                                             stage4ViewModel.refreshRole()
                                         }
                                     },
-                                    onUpdateAdminPassword = { loginId, curPass, newPass ->
-                                        subscriptionViewModel?.changeAdminPasswordWithCredentials(loginId, curPass, newPass)
-                                            ?: Result.failure(IllegalStateException("Subscription system unavailable"))
+                                    onUpdateAdminPassword = { curPass, newPass ->
+                                        val authMgr = (context.applicationContext as? com.example.MediCareApplication)?.authManager
+                                        if (authMgr == null) {
+                                            Result.failure(IllegalStateException("Authorization manager unavailable"))
+                                        } else if (!authMgr.verifyAdminPassword(curPass)) {
+                                            Result.failure(SecurityException("Current admin password is incorrect."))
+                                        } else {
+                                            authMgr.updateAdminPassword(newPass)
+                                            Result.success(Unit)
+                                        }
                                     },
                                     onExportLocalBackup = {
                                         exportLocalBackupLauncher.launch("medicare_pro_backup_${System.currentTimeMillis()}.json")
@@ -1121,7 +1037,7 @@ fun MediCareApp(
                                     onChooseLocalBackupFolder = {
                                         chooseBackupFolderLauncher.launch(null)
                                     },
-                                    registeredOwnerEmail = subscriptionViewModel?.registeredOwnerEmail().orEmpty(),
+                                    registeredOwnerEmail = "",
                                     lastVerifiedAdminEmail = billingViewModel.lastAdminVerifiedByEmail(),
                                     savedPrinterName = billingViewModel.savedPrinterName(),
                                     savedPrinterAddress = billingViewModel.savedPrinterAddress(),
@@ -1140,14 +1056,8 @@ fun MediCareApp(
                                     onOpenBranches = { navController.navigate(Routes.BRANCHES) },
                                     onOpenTransfers = { navController.navigate(Routes.TRANSFERS) },
                                     onOpenCloudSync = { navController.navigate(Routes.CLOUD_SYNC) },
-                                    subscriptionSummaryText = subscriptionSummaryText,
-                                    autoRenewEnabled = autoRenewEnabled,
-                                    onToggleAutoRenew = onToggleAutoRenew,
-                                    showCustomerLogout = showCustomerLogout,
-                                    onLogoutCustomer = onLogoutCustomer,
                                     onOpenNotificationCenter = { navController.navigate(Routes.NOTIFICATION_CENTER) },
                                     onBack = { navController.popBackStack() },
-                                    subscriptionViewModel = subscriptionViewModel,
                                     googleDriveConnected = driveDbStatus?.isConnected ?: false,
                                     googleDriveLastBackupMillis = driveDbStatus?.lastBackupAtMillis ?: 0L,
                                     googleDriveRecordCount = driveDbStatus?.totalRecords ?: 0,
@@ -1930,7 +1840,10 @@ fun MediCareApp(
                                     val mgr = driveDbMgr ?: return
                                     scope.launch {
                                         if (action == "BACKUP") {
-                                            val email = subscriptionViewModel?.cloudUserEmail?.value.orEmpty()
+                                            val email = context.getSharedPreferences(
+                                                com.example.utils.GoogleOAuthConfig.CLOUD_AUTH_PREFS,
+                                                Context.MODE_PRIVATE
+                                            ).getString(com.example.utils.GoogleOAuthConfig.KEY_VERIFIED_EMAIL, "").orEmpty()
                                             mgr.backupDatabaseToDrive(token, email)
                                                 .onSuccess { st ->
                                                     snackbarHostState.showSnackbar("Backed up ${st.totalRecords} records to Google Drive/Medicare Pro.")
@@ -2016,7 +1929,6 @@ fun MediCareApp(
                                     onBack = { navController.popBackStack() },
                                     onAuthChanged = {
                                         stage7ViewModel.refreshCloudAuthState()
-                                        subscriptionViewModel?.onCloudAuthChanged()
                                     },
                                     onBeforeSignOut = {
                                         runCatching {
@@ -2024,7 +1936,6 @@ fun MediCareApp(
                                                 ?.googleDriveDatabaseManager
                                                 ?.disconnect()
                                         }
-                                        subscriptionViewModel?.prepareForCloudSignOut()
                                     }
                                 )
                             }
@@ -2138,7 +2049,6 @@ fun MediCareApp(
                 onDismiss = { showMedicineSheet = false },
                 onSave = { med, initialBatch ->
                     viewModel.saveMedicine(med, initialBatch)
-                    subscriptionViewModel?.logActivity("INVENTORY_SAVE", Routes.INVENTORY, "Saved medicine ${med.name}")
                     showMedicineSheet = false
                 }
             )
@@ -2151,7 +2061,6 @@ fun MediCareApp(
                 onDismiss = { batchSheetTarget = null },
                 onSave = { batch ->
                     viewModel.saveBatch(med.name, batch)
-                    subscriptionViewModel?.logActivity("BATCH_SAVE", Routes.INVENTORY, "Saved batch ${batch.batchNumber} for ${med.name}")
                     batchSheetTarget = null
                 }
             )
@@ -2165,7 +2074,6 @@ fun MediCareApp(
                 onDismiss = { adjustSheetTarget = null },
                 onConfirm = { newQty, actionType, reason, markClosed ->
                     viewModel.adjustStock(medName, batch, newQty, actionType, reason, markClosed)
-                    subscriptionViewModel?.logActivity("STOCK_ADJUST", Routes.INVENTORY, "Adjusted $medName (${batch.batchNumber}) to $newQty")
                     adjustSheetTarget = null
                 }
             )
@@ -2278,7 +2186,6 @@ fun MediCareApp(
                     Button(
                         onClick = {
                             showQuitDialog = false
-                            subscriptionViewModel?.logActivity("APP_QUIT", Routes.DASHBOARD, "User quit app from Dashboard")
                             context.findActivity()?.finish()
                         },
                         modifier = Modifier
@@ -2299,151 +2206,6 @@ fun MediCareApp(
                     }
                 }
             )
-        }
-
-        val subActiveOrder = subscriptionViewModel?.activeOrder?.collectAsStateWithLifecycle()?.value
-        val showSubOrderConfirm = subscriptionViewModel?.orderConfirmationDialogVisible?.collectAsStateWithLifecycle()?.value == true
-        if (subscriptionViewModel != null && showSubOrderConfirm && subActiveOrder != null &&
-            subActiveOrder.status in listOf("CONFIRMED_FOR_PAYMENT", "REJECTED")
-        ) {
-            if (subActiveOrder.status == "CONFIRMED_FOR_PAYMENT") {
-                AlertDialog(
-                    onDismissRequest = { subscriptionViewModel.dismissOrderConfirmationDialog() },
-                    icon = { Icon(Icons.Rounded.Verified, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
-                    title = { Text("Your Order is Confirmed!", modifier = Modifier.testTag("inapp_order_confirmed_title")) },
-                    text = {
-                        val orderUpiId = InstalledUpiAppsHelper.extractUpiParam(subActiveOrder.upiUriSnapshot, "pa")
-                        val orderAmountPlain = SubscriptionEngine.formatPaisePlainForUpi(subActiveOrder.exactAmountPaise)
-                        val orderAmountDisplay = SubscriptionEngine.formatPaiseAsInr(subActiveOrder.exactAmountPaise)
-                        val copyToClipboard = { label: String, value: String ->
-                            val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            cb?.setPrimaryClip(ClipData.newPlainText(label, value))
-                            Toast.makeText(context, "$label copied", Toast.LENGTH_SHORT).show()
-                        }
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Text(
-                                        text = "Order ID: ${subActiveOrder.orderRef}",
-                                        style = MaterialTheme.typography.titleSmall.copy(
-                                            fontWeight = FontWeight.Bold,
-                                            fontFamily = JetBrainsMono
-                                        ),
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        modifier = Modifier.testTag("inapp_order_confirmed_id_text")
-                                    )
-                                    Text(
-                                        text = "${subActiveOrder.planName} • $orderAmountDisplay",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer
-                                    )
-                                }
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                OutlinedButton(
-                                    onClick = { copyToClipboard("UPI ID", orderUpiId) },
-                                    enabled = orderUpiId.isNotBlank(),
-                                    contentPadding = PaddingValues(horizontal = 8.dp),
-                                    modifier = Modifier.weight(1f).height(48.dp)
-                                ) {
-                                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Copy UPI ID", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
-                                }
-                                OutlinedButton(
-                                    onClick = { copyToClipboard("Amount", orderAmountPlain) },
-                                    contentPadding = PaddingValues(horizontal = 8.dp),
-                                    modifier = Modifier.weight(1f).height(48.dp)
-                                ) {
-                                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Copy Amount", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
-                                }
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                OutlinedButton(
-                                    onClick = {
-                                        val saved = InstalledUpiAppsHelper.saveQrBitmapToGallery(
-                                            context = context,
-                                            upiUri = subActiveOrder.upiUriSnapshot,
-                                            amountLabel = orderAmountDisplay,
-                                            fileSuffix = subActiveOrder.orderRef
-                                        )
-                                        Toast.makeText(
-                                            context,
-                                            if (saved) "QR saved to Pictures/MediCarePro." else "Unable to save QR.",
-                                            Toast.LENGTH_LONG
-                                        ).show()
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 8.dp),
-                                    modifier = Modifier.weight(1f).height(48.dp)
-                                ) {
-                                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(15.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Save QR", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
-                                }
-                                OutlinedButton(
-                                    onClick = {
-                                        InstalledUpiAppsHelper.shareQrBitmap(
-                                            context = context,
-                                            upiUri = subActiveOrder.upiUriSnapshot,
-                                            amountLabel = orderAmountDisplay,
-                                            fileSuffix = subActiveOrder.orderRef
-                                        )
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 8.dp),
-                                    modifier = Modifier.weight(1f).height(48.dp)
-                                ) {
-                                    Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(15.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Share", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
-                                }
-                            }
-                        }
-                    },
-                    confirmButton = {
-                        TextButton(
-                            onClick = { subscriptionViewModel.dismissOrderConfirmationDialog() },
-                            modifier = Modifier.height(48.dp)
-                        ) { Text("Close") }
-                    }
-                )
-            } else {
-                AlertDialog(
-                    onDismissRequest = { subscriptionViewModel.clearActiveOrder() },
-                    icon = { Icon(Icons.Rounded.Cancel, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-                    title = { Text("Order Denied") },
-                    text = { Text("Your order has been denied.") },
-                    confirmButton = {
-                        Button(
-                            onClick = { subscriptionViewModel.clearActiveOrder() },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.error,
-                                contentColor = MaterialTheme.colorScheme.onError
-                            ),
-                            modifier = Modifier.height(48.dp)
-                        ) { Text("OK") }
-                    }
-                )
-            }
         }
     }
 }

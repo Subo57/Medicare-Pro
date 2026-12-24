@@ -9,12 +9,7 @@ import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.AppDatabase
-import com.example.data.local.BillingAuthManager
-import com.example.data.repository.SubscriptionRepository
-import com.example.viewmodel.SubscriptionViewModel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -104,7 +99,8 @@ class AppLaunchCrashApi36Test {
                 AppDatabase.MIGRATION_6_7,
                 AppDatabase.MIGRATION_7_8,
                 AppDatabase.MIGRATION_8_9,
-                AppDatabase.MIGRATION_9_10
+                AppDatabase.MIGRATION_9_10,
+                AppDatabase.MIGRATION_10_11
             )
             .build()
         try {
@@ -248,7 +244,8 @@ class AppLaunchCrashApi36Test {
                 AppDatabase.MIGRATION_6_7,
                 AppDatabase.MIGRATION_7_8,
                 AppDatabase.MIGRATION_8_9,
-                AppDatabase.MIGRATION_9_10
+                AppDatabase.MIGRATION_9_10,
+                AppDatabase.MIGRATION_10_11
             )
             .allowMainThreadQueries()
             .build()
@@ -274,182 +271,16 @@ class AppLaunchCrashApi36Test {
             assertEquals("legacy-batch-1", batch.syncUuid)
             assertEquals(25, batch.availableStock)
 
-            val billingCfg = migratedDb.subscriptionDao().getConfigOnce()
-            assertNotNull("Billing config must be seeded during MIGRATION_6_7", billingCfg)
-            assertEquals("9096333822-1@okbizaxis", billingCfg!!.upiId)
-            assertEquals("Trendy Mobiles", billingCfg.payeeName)
-            assertEquals(6, migratedDb.subscriptionDao().getAllPlansOnce().size)
-        } finally {
-            migratedDb.close()
-            dbFile.delete()
-        }
-    }
-
-    @Test
-    fun subscriptionViewModel_marksInitializedImmediatelyWithoutNetwork() = runBlocking {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
-            .allowMainThreadQueries()
-            .build()
-        try {
-            val repo = SubscriptionRepository(
-                context = context,
-                db = db,
-                cloudUserProvider = { null },
-                onlineChecker = { false }
+            val cursor = migratedDb.openHelper.readableDatabase.query(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('billing_config','subscription_plans','subscription_orders','activation_codes','app_subscription_state','billing_audit_logs','user_activity')"
             )
-            val vm = SubscriptionViewModel(repo, BillingAuthManager(context))
-            val initialized = withTimeout(2_000L) {
-                while (!vm.isInitialized.value) {
-                    shadowOf(Looper.getMainLooper()).idle()
-                    delay(20L)
-                }
-                true
+            cursor.use {
+                assertEquals("Legacy subscription tables must be dropped by MIGRATION_10_11", 0, it.count)
             }
-            assertTrue("SubscriptionViewModel must finish local-first startup immediately", initialized)
-        } finally {
-            db.close()
-        }
-    }
-
-    @Test
-    fun migration9To10_preservesExistingOrdersWithEmptyCustomerEmail() = runBlocking {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val dbFile = File(context.cacheDir, "migration_9_10_regression.db").apply { delete() }
-        val helper = FrameworkSQLiteOpenHelperFactory().create(
-            SupportSQLiteOpenHelper.Configuration.builder(context)
-                .name(dbFile.absolutePath)
-                .callback(object : SupportSQLiteOpenHelper.Callback(9) {
-                    override fun onCreate(db: SupportSQLiteDatabase) = Unit
-                    override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
-                })
-                .build()
-        )
-        val support = helper.writableDatabase
-        support.execSQL(
-            """
-            CREATE TABLE `medicines` (
-                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
-                `name` TEXT NOT NULL, `genericName` TEXT NOT NULL, `brandName` TEXT NOT NULL,
-                `manufacturer` TEXT NOT NULL, `category` TEXT NOT NULL, `composition` TEXT NOT NULL,
-                `strength` TEXT NOT NULL, `dosageForm` TEXT NOT NULL, `packSize` TEXT NOT NULL,
-                `hsnCode` TEXT NOT NULL, `defaultGstPercent` REAL NOT NULL, `barcode` TEXT NOT NULL,
-                `minStockLevel` INTEGER NOT NULL, `rackNumber` TEXT NOT NULL,
-                `prescriptionRequired` INTEGER NOT NULL, `scheduleType` TEXT NOT NULL,
-                `unitsSoldMonth` INTEGER NOT NULL, `notes` TEXT NOT NULL,
-                `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL
-            )
-            """.trimIndent()
-        )
-        support.execSQL("CREATE INDEX `index_medicines_name` ON `medicines` (`name`)")
-        support.execSQL("CREATE INDEX `index_medicines_genericName` ON `medicines` (`genericName`)")
-        support.execSQL("CREATE INDEX `index_medicines_barcode` ON `medicines` (`barcode`)")
-        support.execSQL("CREATE INDEX `index_medicines_category` ON `medicines` (`category`)")
-        support.execSQL(
-            """
-            CREATE TABLE `medicine_batches` (
-                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
-                `medicineId` INTEGER NOT NULL, `batchNumber` TEXT NOT NULL,
-                `manufacturingDateMillis` INTEGER NOT NULL, `expiryDateMillis` INTEGER NOT NULL,
-                `purchasePrice` REAL NOT NULL, `mrp` REAL NOT NULL, `sellingPrice` REAL NOT NULL,
-                `gstPercent` REAL NOT NULL, `supplierName` TEXT NOT NULL,
-                `availableStock` INTEGER NOT NULL, `isDisposedOrReturned` INTEGER NOT NULL,
-                `updatedAt` INTEGER NOT NULL,
-                FOREIGN KEY(`medicineId`) REFERENCES `medicines`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
-            )
-            """.trimIndent()
-        )
-        support.execSQL("CREATE INDEX `index_medicine_batches_medicineId` ON `medicine_batches` (`medicineId`)")
-        support.execSQL("CREATE INDEX `index_medicine_batches_batchNumber` ON `medicine_batches` (`batchNumber`)")
-        support.execSQL("CREATE INDEX `index_medicine_batches_expiryDateMillis` ON `medicine_batches` (`expiryDateMillis`)")
-        support.execSQL(
-            """
-            CREATE TABLE `stock_audit_logs` (
-                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `medicineId` INTEGER,
-                `medicineName` TEXT NOT NULL, `batchId` INTEGER, `batchNumber` TEXT NOT NULL,
-                `actionType` TEXT NOT NULL, `previousQty` INTEGER NOT NULL, `newQty` INTEGER NOT NULL,
-                `deltaQty` INTEGER NOT NULL, `reason` TEXT NOT NULL, `performedBy` TEXT NOT NULL,
-                `timestamp` INTEGER NOT NULL
-            )
-            """.trimIndent()
-        )
-        support.execSQL("CREATE INDEX `index_stock_audit_logs_medicineId` ON `stock_audit_logs` (`medicineId`)")
-        support.execSQL("CREATE INDEX `index_stock_audit_logs_timestamp` ON `stock_audit_logs` (`timestamp`)")
-        support.execSQL(
-            """
-            CREATE TABLE `daily_metrics` (
-                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `dayLabel` TEXT NOT NULL,
-                `periodType` TEXT NOT NULL, `sortOrder` INTEGER NOT NULL,
-                `salesAmount` REAL NOT NULL, `purchaseAmount` REAL NOT NULL,
-                `grossProfitEstimate` REAL NOT NULL, `billCount` INTEGER NOT NULL
-            )
-            """.trimIndent()
-        )
-        support.execSQL(
-            """
-            CREATE TABLE `recent_transactions` (
-                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `invoiceRef` TEXT NOT NULL,
-                `partyName` TEXT NOT NULL, `txnType` TEXT NOT NULL,
-                `amount` REAL NOT NULL, `paymentMode` TEXT NOT NULL,
-                `timestamp` INTEGER NOT NULL
-            )
-            """.trimIndent()
-        )
-        support.execSQL(
-            """
-            CREATE TABLE `pharmacy_settings` (
-                `id` INTEGER PRIMARY KEY NOT NULL, `pharmacyName` TEXT NOT NULL,
-                `tagline` TEXT NOT NULL, `address` TEXT NOT NULL,
-                `stateName` TEXT NOT NULL, `contactNumber` TEXT NOT NULL,
-                `email` TEXT NOT NULL, `gstin` TEXT NOT NULL,
-                `drugLicense20B` TEXT NOT NULL, `drugLicense21B` TEXT NOT NULL,
-                `invoicePrefix` TEXT NOT NULL, `languageCode` TEXT NOT NULL,
-                `themeMode` TEXT NOT NULL, `nearExpiryAlertDays` INTEGER NOT NULL,
-                `defaultLowStockThreshold` INTEGER NOT NULL, `customerCount` INTEGER NOT NULL,
-                `customerOutstandingDue` REAL NOT NULL, `supplierOutstandingDue` REAL NOT NULL
-            )
-            """.trimIndent()
-        )
-        AppDatabase.MIGRATION_1_2.migrate(support)
-        AppDatabase.MIGRATION_2_3.migrate(support)
-        AppDatabase.MIGRATION_3_4.migrate(support)
-        AppDatabase.MIGRATION_4_5.migrate(support)
-        AppDatabase.MIGRATION_5_6.migrate(support)
-        AppDatabase.MIGRATION_6_7.migrate(support)
-        AppDatabase.MIGRATION_7_8.migrate(support)
-        AppDatabase.MIGRATION_8_9.migrate(support)
-
-        support.execSQL(
-            """
-            INSERT INTO subscription_orders (
-                orderRef, planId, planCode, planName, durationDays, isLifetime,
-                originalAmountPaise, appliedDiscountPaise, exactAmountPaise, currency,
-                upiIdSnapshot, payeeNameSnapshot, upiUriSnapshot, customerName,
-                customerPhone, customerAddress, customerDeviceId, utrReference,
-                status, autoRenewEnabled, notes, createdAt, updatedAt
-            ) VALUES (
-                'MCP-V9-LEGACY', 1, 'MONTHLY_30D', '30 Days Plan', 30, 0,
-                19900, 0, 19900, 'INR',
-                '9096333822-1@okbizaxis', 'Trendy Mobiles', 'upi://pay?pa=test', 'Legacy User',
-                '9876543210', 'Sangli', 'dev-v9', '',
-                'PENDING_PAYMENT', 1, '', 1000, 1000
-            )
-            """.trimIndent()
-        )
-        helper.close()
-
-        val migratedDb = Room.databaseBuilder(context, AppDatabase::class.java, dbFile.absolutePath)
-            .addMigrations(AppDatabase.MIGRATION_9_10)
-            .allowMainThreadQueries()
-            .build()
-        try {
-            val order = migratedDb.subscriptionDao().getOrderByRef("MCP-V9-LEGACY")
-            assertNotNull("Pre-existing v9 order must survive MIGRATION_9_10", order)
-            assertEquals("Legacy User", order!!.customerName)
-            assertEquals("", order.customerEmail)
         } finally {
             migratedDb.close()
             dbFile.delete()
         }
     }
 }
+
